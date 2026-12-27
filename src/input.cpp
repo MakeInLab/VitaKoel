@@ -22,20 +22,20 @@ int topRow(const Screen &s) { return s.listScroll/rowHeight; }
 int listRow(const Screen &s,int y) {
     if (y<firstRow || y>=listBottom) return -1;
     int index=(s.listScroll+y-firstRow)/rowHeight;
-    return index<int(s.songs.size()) ? index : -1;
+    return index<int(s.rows().size()) ? index : -1;
 }
 
 // Un glissement déplace le contenu au pixel près. La sélection reste sur
 // une ligne entière et ne lance jamais une lecture pendant le mouvement.
 void scrollTo(Screen &s,int offset) {
-    int n=s.songs.size();
+    int n=s.rows().size();
     s.listScroll=std::clamp(offset,0,listMax(n));
     int first=(s.listScroll+rowHeight-1)/rowHeight;
     int last=std::min(n,(s.listScroll+listHeight)/rowHeight)-1;
     s.cursor=std::clamp(s.cursor,first,std::max(first,last));
 }
 void selectList(Screen &s,int index) {
-    int n=s.songs.size();
+    int n=s.rows().size();
     s.cursor=std::clamp(index,0,std::max(0,n-1));
     int low=std::max(0,(s.cursor+1-visible)*rowHeight);
     s.listScroll=std::clamp(s.listScroll,low,std::min(s.cursor*rowHeight,listMax(n)));

@@ -1,11 +1,11 @@
 # VitaKoel
 
-[Français](README.md) · **v0.9.1** · PS Vita · English and French
+[Français](README.md) · **v0.9.2** · PS Vita · English and French
 
 VitaKoel is an independent homebrew client for streaming music from a self-hosted [Koel](https://github.com/koel/koel) server to a PS Vita. Browse albums by touch, find a song with the Vita keyboard and play it over Wi-Fi.
 
 > [!IMPORTANT]
-> **This project is vibe-coded.** Much of the code was generated with AI from natural language requests. Bugs may remain, especially on the console. Version 0.9.1 is experimental. It has been built with VitaSDK and tested on a PC and a PS Vita.
+> **This project is vibe-coded.** Much of the code was generated with AI from natural language requests. Bugs may remain, especially on the console. Version 0.9.2 is experimental. It has been built with VitaSDK and tested on a PC and a PS Vita.
 
 ![VitaKoel home screen showing recent plays and new albums](docs/home.png)
 
@@ -16,7 +16,7 @@ VitaKoel is an independent homebrew client for streaming music from a self-hoste
 You need a PS Vita that can run homebrew, VitaShell, Wi-Fi and a Koel server reachable over HTTPS with a trusted certificate. Check that [Subsonic](https://docs.koel.dev/usage/subsonic) is available in your Koel profile.
 
 1. Copy the VPK to the Vita. To build it from source, see [Building](#building).
-2. Close VitaKoel from LiveArea if it is running. Open the VPK in VitaShell to install it. Version 0.9.1 keeps the app ID `VKEL00001` and reuses accounts saved by 0.9. The internal Vita package revision is `00.10`.
+2. Close VitaKoel from LiveArea if it is running. Open the VPK in VitaShell to install it. Version 0.9.2 keeps the app ID `VKEL00001` and reuses accounts saved by 0.9 and 0.9.1. The internal Vita package revision is `00.11`.
 3. In **Settings**, enter the final Koel address, such as `https://music.example.org/koel`. Leave out `/api`, `/rest` and any fragment starting with `#`.
 4. Choose **Email and password**, then **Sign in**. Enter your two-factor code if prompted. **Subsonic key** mode supports browsing and playback. The personalized home screen requires a Koel session created by signing in with email.
 5. Open **Library**, select an MP3 and press **Cross**. To check audio output without a server, press **Square** while the player is idle. You should hear three notes.
@@ -50,6 +50,16 @@ Home shows eight sections from Koel, including recent plays, recommendations and
 
 The scrollbar appears when a list has more than five rows. In **Library**, **Albums** and search results it represents the current page of up to 50 entries. Use the arrows beside the page number to change pages.
 
+### Play queue and shuffle
+
+Select a track to play the rest of the list from that position. Open **Explore → Play queue** to see the current track in pink. Tap a row or press **Cross** to jump to it. **L** and **R** follow this order even when you browse other pages. Playback stops after the last track. A short gap may occur while the next stream opens.
+
+On a **playlist**, **album** or **artist** page, tap **Shuffle**, or press **Up** on the first row and then **Cross**. The queue opens and playback starts. Each entry plays once, including duplicate entries in playlists. For an artist, VitaKoel collects songs from the artist’s albums and removes duplicate track IDs. Press **Circle** to cancel loading. To return to the original order, select a track in the original list.
+
+![Play queue after shuffling a playlist](docs/queue.png)
+
+The [play queue](src/queue.hpp) stays in memory for the session. In the library and search results, it shows the current batch of up to 50 songs and loads the next batch automatically. Network or decoding errors stop playback.
+
 ## From server to headphones
 
 - [The network client](src/koel.cpp) uses libcurl with Mbed TLS. Koel’s native API handles login and Home. Subsonic requests browse the collection and fetch the original audio stream using `format=raw`.
@@ -57,7 +67,7 @@ The scrollbar appears when a list has more than five rows. In **Library**, **Alb
 - FFmpeg uses `libavformat` to identify the stream and `libavcodec` to decode it. `libswresample` converts audio to 48 kHz, 16-bit stereo PCM. The Vita feeds `sceAudioOutOutput` blocks of 1,024 samples per channel, around 21 ms of audio per block.
 - Seeking is available when Koel supplies a duration. The track stays paused if you seek while paused. A fully cached track can be replayed from memory. Otherwise the player requests the stream again and reads up to the target, so seeking time depends on file size and Wi-Fi speed.
 
-PC tests cover **MP3, FLAC, WAV, Ogg Vorbis and raw AAC**. M4A and MP4 containers and redirects to external storage are unsupported. Playback stops at the end of each track. This version does not report listening history to Koel.
+PC tests cover **MP3, FLAC, WAV, Ogg Vorbis and raw AAC**. M4A and MP4 containers and redirects to external storage are unsupported. This version does not report listening history to Koel.
 
 ## Local data
 

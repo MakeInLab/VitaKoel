@@ -175,10 +175,64 @@ static void checkLoginAndLibrary(const Config &saved) {
     assert(artist.details(true) == "1 album");
     auto album = visit(View::Artist, 1, artist.id);
     assert(visit(View::Album, 5, album.id).album == album.title);
+    auto albums=visit(View::Artist, 2, "multi");
+    assert(albums.id==album.id);
+    std::vector<Song> tracks;
+    std::atomic<int> albumsDone{0};
+    assert(loadArtistTracks(result,rows,tracks,stream.stop,albumsDone).empty() && albumsDone==2);
+    assert(tracks.size()==6 && tracks.back().id=="unique");
+    std::atomic<bool> cancel{true};
+    assert(loadArtistTracks(result,rows,tracks,cancel,albumsDone).empty() && tracks.size()==6);
     auto playlist = visit(View::Playlists, 1);
     assert(visit(View::Playlist, 5, playlist.id).title == "Été");
     assert(visit(View::Favorites, 1).id == "17");
     std::cout << "OK : connexion, 2FA, clé directe, sauvegarde, albums, artistes, playlists et favoris" << std::endl;
+}
+
+static void checkQueue() {
+    using Step=PlayQueue::Step;
+    Screen s;
+    auto &q=s.queue;
+    int next=-1;
+    assert(q.advance(1,true,next)==Step::End);
+    for (auto v:{View::Playlist,View::Album,View::Artist}) {
+        s.page.view=v;
+        assert(!s.canShuffle());
+        s.songs.resize(20);
+        for (int i=0;i<20;++i) s.songs[i].id=std::to_string(i/2);
+        assert(s.canShuffle());
+        q.assign(s.page,s.songs);
+        q.shuffle(92);
+        assert(q.index==0 && q.shuffled && q.matches(s.page));
+        // Deux occurrences du même titre sont deux positions de playlist.
+        std::vector<std::string> before,after;
+        for (const auto &song:s.songs) before.push_back(song.id);
+        for (const auto &song:q.tracks) after.push_back(song.id);
+        assert(before!=after);
+        std::sort(before.begin(),before.end());
+        std::sort(after.begin(),after.end());
+        assert(before==after);
+        s.songs.clear();
+        s.page.view=View::Queue;
+        assert(!s.canShuffle() && s.page.playable() && s.rows().size()==20);
+        for (int i=1;i<20;++i) {
+            assert(q.advance(1,true,next)==Step::Track && next==i);
+            input::selectList(s,q.index=next);
+        }
+        assert(input::listRow(s,input::listBottom-1)==19);
+        assert(q.advance(1,true,next)==Step::End);
+        assert(q.advance(1,false,next)==Step::Track && next==0);
+    }
+    for (auto v:{View::Library,View::Search}) {
+        q.assign({v,{},"test"},std::vector<Song>(pageSize),true);
+        assert(!q.shuffled && q.advance(-1,false,next)==Step::End);
+        q.index=pageSize-1;
+        assert(q.advance(1,true,next)==Step::Page && next==0);
+        q.assign({v,{},"test",pageSize},std::vector<Song>(1));
+        assert(q.advance(-1,false,next)==Step::Page && next==pageSize-1);
+        assert(q.advance(1,true,next)==Step::End);
+    }
+    std::cout << "OK : ordre de lecture, doublons, mélange, défilement et fin de file" << std::endl;
 }
 
 static void checkControls() {
@@ -198,7 +252,7 @@ static void checkControls() {
     finger.update(2,300,355);
     assert(finger.update(0,0,0).kind==Kind::None);
     Screen ui;
-    assert(menuCount==7 && int(View::Search)>=menuCount);
+    assert(menuCount==8 && int(View::Search)>=menuCount);
     ui.overview[5].resize(10);
     selectHome(ui,5,8);
     assert(ui.cursor==5 && ui.columns[5]==8 && ui.first[5]==5 && ui.homeScroll==800);
@@ -291,6 +345,7 @@ static void checkLanguage() {
 }
 int main() {
     checkLanguage();
+    checkQueue();
     checkControls();
     assert(curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK);
     TlsReport report;

@@ -1,13 +1,18 @@
 #pragma once
 
-#include "koel.hpp"
+#include "queue.hpp"
 
 enum class Mode { Idle, Music, Test };
 enum class Input { Server, Email, Secret, Code, Search };
 
 struct Screen {
     std::vector<Song> songs;
+    PlayQueue queue;
     Page page;
+    const std::vector<Song> &rows() const { return page.view == View::Queue ? queue.tracks : songs; }
+    bool canShuffle() const { return page.shuffleable() && !songs.empty(); }
+    bool shuffleFocus = false;
+    int albumsLoaded = -1;
     Overview overview;
     bool homeReady = false;
     bool searchFocus = false;

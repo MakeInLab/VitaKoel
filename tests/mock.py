@@ -133,11 +133,15 @@ class Koel(http.server.BaseHTTPRequestHandler):
         elif self.path == "/rest/getArtists.view":
             response["artists"] = {"index": [{"name": "T", "artist": [artist]}]}
         elif self.path == "/rest/getArtist.view":
-            assert data["id"] == artist["id"]
-            response["artist"] = dict(artist, album=[album])
+            assert data["id"] in (artist["id"], "multi")
+            albums = [album, dict(album, id=12)] if data["id"] == "multi" else [album]
+            response["artist"] = dict(artist, album=albums)
         elif self.path == "/rest/getAlbum.view":
-            assert data["id"] == str(album["id"])
-            response["album"] = dict(album, song=list(tracks.values()))
+            assert data["id"] in (str(album["id"]), "12")
+            songs = list(tracks.values())
+            if data["id"] == "12":
+                songs = [songs[0], dict(songs[1], id="unique")]
+            response["album"] = dict(album, song=songs)
         elif self.path == "/rest/getPlaylists.view":
             response["playlists"] = {"playlist": [playlist]}
         elif self.path == "/rest/getPlaylist.view":

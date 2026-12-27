@@ -1,11 +1,11 @@
 # VitaKoel
 
-[English](README.en.md) · **v0.9.1** · PS Vita · Français et anglais
+[English](README.en.md) · **v0.9.2** · PS Vita · Français et anglais
 
 VitaKoel est un client homebrew indépendant qui permet d’écouter sur PS Vita la musique d’un serveur [Koel](https://github.com/koel/koel) auto-hébergé. Parcourez les albums au toucher, retrouvez un titre avec le clavier de la console et lancez la lecture en Wi-Fi.
 
 > [!IMPORTANT]
-> **Ce projet est vibecodé.** Une grande partie du code a été produite avec l’aide d’une IA à partir de demandes en langage naturel. Des erreurs peuvent subsister, notamment sur console. Cette version est expérimentale. La version 0.9.1 a été compilée avec VitaSDK et testée sur PC et PS Vita
+> **Ce projet est vibecodé.** Une grande partie du code a été produite avec l’aide d’une IA à partir de demandes en langage naturel. Des erreurs peuvent subsister, notamment sur console. Cette version est expérimentale. La version 0.9.2 a été compilée avec VitaSDK et a été testée sur PC et PS Vita.
 
 ![Accueil de VitaKoel avec les écoutes récentes et les derniers albums](docs/accueil.png)
 
@@ -16,7 +16,7 @@ VitaKoel est un client homebrew indépendant qui permet d’écouter sur PS Vita
 Prévoyez une PS Vita capable d’exécuter des homebrews, VitaShell, une connexion Wi-Fi et un serveur Koel accessible en HTTPS avec un certificat reconnu. Vérifiez que le profil Koel propose [Subsonic](https://docs.koel.dev/usage/subsonic).
 
 1. Transférez le VPK sur la console. Si vous partez des sources, suivez la section [Compilation](#compilation).
-2. Fermez toute instance de VitaKoel depuis le LiveArea. Ouvrez le VPK dans VitaShell pour l’installer. La version 0.9.1 conserve l’identifiant `VKEL00001` et réutilise la connexion enregistrée par la 0.9. La révision interne du paquet Vita est `00.10`.
+2. Fermez toute instance de VitaKoel depuis le LiveArea. Ouvrez le VPK dans VitaShell pour l’installer. La version 0.9.2 conserve l’identifiant `VKEL00001` et réutilise la connexion enregistrée par les versions 0.9 et 0.9.1. La révision interne du paquet Vita est `00.11`.
 3. Dans **Paramètres**, saisissez l’adresse finale de Koel, par exemple `https://musique.example.org/koel`. Omettez `/api`, `/rest` et tout ce qui suit un `#`.
 4. Sélectionnez **E-mail et mot de passe**, puis **Se connecter**. Saisissez le code de double authentification si Koel le demande. Le mode **Clé Subsonic** donne accès aux listes et à la lecture. L’accueil personnalisé nécessite une session Koel ouverte par e-mail.
 5. Ouvrez **Bibliothèque**, choisissez un MP3 et appuyez sur **Croix**. Pour vérifier la sortie audio sans serveur, appuyez sur **Carré** quand le lecteur est à l’arrêt. Trois notes doivent retentir.
@@ -50,6 +50,16 @@ L’accueil reprend huit rubriques de Koel, dont les écoutes récentes, les rec
 
 Le curseur s’affiche dès qu’une liste dépasse cinq lignes. Dans **Bibliothèque**, **Albums** et les résultats de recherche, il représente la page chargée, qui contient jusqu’à 50 entrées. Les flèches près du numéro de page donnent accès aux autres pages.
 
+### File de lecture et mode aléatoire
+
+Lancez un titre pour écouter la suite de la liste à partir de cette position. Dans **Explorer → File de lecture**, le titre en cours apparaît en rose. Sélectionnez une ligne avec **Croix** ou touchez-la pour y passer. Les touches **L** et **R** suivent cet ordre, même si vous changez de page. La lecture s’arrête après le dernier morceau. Un court délai est possible entre les titres pendant l’ouverture du flux suivant.
+
+Dans une **playlist**, un **album** ou la fiche d’un **artiste**, touchez **Aléatoire** ou appuyez sur **Haut** depuis la première ligne, puis sur **Croix**. La file s’ouvre et la lecture démarre. Chaque entrée est jouée une fois, y compris les doublons d’une playlist. Pour un artiste, VitaKoel rassemble les titres de ses albums et déduplique leurs identifiants. **Rond** annule ce chargement. Pour revenir à l’ordre normal, choisissez un morceau dans sa liste d’origine.
+
+![File de lecture après le mélange d’une playlist](docs/file.png)
+
+La [file de lecture](src/queue.hpp) reste en mémoire pendant la session. Dans la bibliothèque et la recherche, elle affiche jusqu’à 50 titres à la fois et charge automatiquement la page suivante. Une erreur de réseau ou de décodage interrompt l’enchaînement.
+
 ## Du serveur aux écouteurs
 
 - [Le client réseau](src/koel.cpp) utilise libcurl avec Mbed TLS. L’API native de Koel fournit la connexion et l’accueil. Les requêtes Subsonic servent à parcourir la collection et à recevoir le flux original avec `format=raw`.
@@ -57,7 +67,7 @@ Le curseur s’affiche dès qu’une liste dépasse cinq lignes. Dans **Biblioth
 - FFmpeg utilise `libavformat` pour identifier le flux et `libavcodec` pour le décoder. `libswresample` produit du PCM stéréo 16 bits à 48 kHz. La Vita envoie à `sceAudioOutOutput` des blocs de 1 024 échantillons par canal, soit environ 21 ms d’audio par bloc.
 - Lorsque Koel fournit la durée, on peut avancer ou reculer, y compris en pause. Si le morceau entier est déjà en mémoire, le lecteur réutilise le tampon. Sinon, il redemande le flux et le parcourt jusqu’à la position choisie. Le délai dépend du Wi-Fi et de la taille du fichier.
 
-Les tests PC couvrent **MP3, FLAC, WAV, Ogg Vorbis et AAC brut**. Les conteneurs M4A et MP4 ainsi que les redirections vers un stockage externe ne sont pas pris en charge. La lecture s’arrête à la fin de chaque piste. VitaKoel ne transmet pas les écoutes au serveur dans cette version.
+Les tests PC couvrent **MP3, FLAC, WAV, Ogg Vorbis et AAC brut**. Les conteneurs M4A et MP4 ainsi que les redirections vers un stockage externe ne sont pas pris en charge. VitaKoel ne transmet pas les écoutes au serveur dans cette version.
 
 ## Données locales
 

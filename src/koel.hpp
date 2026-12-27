@@ -34,7 +34,7 @@ struct Song {
     }
 };
 
-enum class View { Home, Library, Albums, Artists, Playlists, Favorites, Settings, Search, Artist, Album, Playlist, Highlights, Random };
+enum class View { Home, Library, Albums, Artists, Playlists, Favorites, Queue, Settings, Search, Artist, Album, Playlist, Highlights, Random };
 constexpr int menuCount = static_cast<int>(View::Settings) + 1;
 enum class Content { Songs, Albums, Artists };
 struct Category {
@@ -64,8 +64,11 @@ struct Page {
     }
     bool catalog() const { return view == View::Library || view == View::Search; }
     bool paginated() const { return catalog() || view == View::Albums; }
+    bool shuffleable() const {
+        return view == View::Playlist || view == View::Album || view == View::Artist;
+    }
     bool playable() const {
-        return catalog() || view == View::Random || view == View::Favorites ||
+        return catalog() || view == View::Queue || view == View::Random || view == View::Favorites ||
                (highlights() && categories[category].content == Content::Songs) ||
                view == View::Album || view == View::Playlist;
     }
@@ -81,6 +84,9 @@ bool loadCover(const Config &config, const std::string &id, std::vector<unsigned
                const std::atomic<bool> &stop);
 std::string loadPage(const Config &config, const Page &page, std::vector<Song> &rows,
                      const std::atomic<bool> &stop);
+std::string loadArtistTracks(const Config &config, const std::vector<Song> &albums,
+                             std::vector<Song> &rows, const std::atomic<bool> &stop,
+                             std::atomic<int> &albumsDone);
 std::string loadSongs(const Config &config, std::vector<Song> &songs,
                       const std::atomic<bool> &stop);
 

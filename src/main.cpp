@@ -116,7 +116,7 @@ void artwork() {
     }
 }
 
-enum class Action { None, Saved, Login, Root, Child, Back, Refresh, Flip, FlipPlay, Settings, Play, Queued, Seek, Test };
+enum class Action { None, Saved, Login, Root, Child, Back, Refresh, Flip, FlipPlay, Shuffle, QueuePage, Settings, Play, Queued, Seek, Test };
 struct Destination {
     Action action = Action::None;
     Page page;
@@ -130,9 +130,8 @@ Config candidate;
 Login login;
 Input field = Input::Server;
 int port = -1;
-int playingIndex = -1;
-std::vector<Song> queue;
-Page queuePage;
+bool autoPending = false;
+std::atomic<int> albumsDone{0};
 bool seekPaused=false, stickSeeking=false;
 
 int sectionMenu() { return ui.section<menuCount ? ui.section : 0; }
@@ -164,6 +163,9 @@ void requestPage() {
         }
     } else if (current.action == Action::Login) {
         http.error = authenticate(login, candidate, pageStop);
+    } else if (current.action == Action::Shuffle) {
+        // Les lignes restent en lecture seule tant que la tâche de page tourne.
+        http.error = loadArtistTracks(config, ui.songs, incoming, pageStop, albumsDone);
     } else if (current.page.view == View::Home || current.page.highlights()) {
         http.error = loadOverview(config, incomingHome, pageStop);
     } else {
@@ -219,7 +221,7 @@ void settings() {
     ui.hasVault = vault::stored(configFile);
     vault::wipe(ui.form.secret);
     ui.settings = true;
-    ui.searchFocus = false;
+    ui.searchFocus = ui.shuffleFocus = false;
     ui.sidebar = false;
     ui.form = {};
     ui.form.server = config.server.empty() ? "https://" : config.server;
@@ -229,6 +231,7 @@ void settings() {
 }
 
 void stop(Destination next = {}) {
+    autoPending=false;
     pending = std::move(next);
     ui.stopping = true;
     stream.stop = true;
@@ -237,14 +240,17 @@ void stop(Destination next = {}) {
 void finishPage();
 
 void begin(Action action, Page page = {}, int index = 0) {
-    if (ui.busy || ui.stopping) return;
+    // Le flux audio possède sa propre tâche, indépendante du chargement des pages.
+    if (ui.stopping || (ui.busy && action!=Action::Queued)) return;
     const bool playback=action==Action::Play || action==Action::Queued ||
                         action==Action::Seek || action==Action::Test;
     if (ui.mode!=Mode::Idle && (playback || signingIn(action))) {
         stop({action,page,index});
         return;
     }
-    ui.searchFocus=false;
+    if (playback || signingIn(action)) autoPending=false;
+    if (action!=Action::Queued && action!=Action::QueuePage && action!=Action::Seek)
+        ui.searchFocus=ui.shuffleFocus=false;
     ui.message.clear();
     if (action == Action::Settings) {
         settings();
@@ -257,7 +263,12 @@ void begin(Action action, Page page = {}, int index = 0) {
         incoming.clear();
         if (page.view!=View::Home || signingIn(action)) artStop=true;
         incomingHome = {};
-        if ((action==Action::Back && page.view==View::Home) ||
+        if (action==Action::Shuffle && page.view!=View::Artist) {
+            incoming=std::move(ui.songs);
+            finishPage();
+            return;
+        }
+        if (page.view==View::Queue || (action==Action::Back && page.view==View::Home) ||
             (page.highlights() && action!=Action::Refresh)) {
             // Le retour depuis un album ou un artiste conserve l’ordre et la sélection.
             finishPage();
@@ -272,8 +283,10 @@ void begin(Action action, Page page = {}, int index = 0) {
             login.secret.swap(ui.form.secret);
         }
         candidate = {};
-        if (page.view==View::Library) libraryStatus("request",page.offset,0);
+        if (page.view==View::Library && action!=Action::QueuePage) libraryStatus("request",page.offset,0);
+        albumsDone=0;
         ui.busy = http.start("KoelPage", fetchPage);
+        if (ui.busy && action==Action::Shuffle) ui.albumsLoaded=0;
         if (!ui.busy) {
             login = {};
             ui.message = tr("Impossible de lancer la tâche.","Could not start the task.");
@@ -286,15 +299,14 @@ void begin(Action action, Page page = {}, int index = 0) {
         const bool home=ui.page.view==View::Home;
         const auto &list=home ? ui.overview[ui.cursor] : ui.songs;
         if (index<0 || index>=int(list.size())) return;
-        queue=list;
-        queuePage=ui.page;
-        if (home) queuePage.category=ui.cursor;
+        ui.queue.assign(ui.page,list,ui.more);
+        if (home) ui.queue.source.category=ui.cursor;
         else input::selectList(ui,index);
     }
     if (action==Action::Play || action==Action::Queued) {
-        if (index<0 || index>=int(queue.size())) return;
-        playingIndex=index;
-        ui.playing=queue[index];
+        if (index<0 || index>=int(ui.queue.tracks.size())) return;
+        ui.queue.index=index;
+        ui.playing=ui.queue.tracks[index];
         if (ui.playing.format=="m4a" || ui.playing.format=="mp4") {
             ui.message=tr("M4A non pris en charge. Choisis un autre titre.","M4A is unsupported. Choose another track.");
             return;
@@ -322,7 +334,8 @@ void enterAccount() {
     vault::wipe(config.token);
     artStop=true;
     cover::clear();
-    queue.clear();
+    ui.queue={};
+    autoPending=false;
     ui.playing={};
     ui.columns={};
     ui.first={};
@@ -377,6 +390,34 @@ void finishPage() {
             ui.first[r]=std::min(ui.first[r],std::max(0,n-input::columns));
         }
     }
+    if (action==Action::Shuffle || action==Action::QueuePage) {
+        if (incoming.empty()) {
+            ui.message=tr("Aucun morceau disponible.","No songs available.");
+            return;
+        }
+        if (action==Action::Shuffle) {
+            ui.queue.assign(current.page,std::move(incoming));
+            ui.queue.shuffle(sceKernelGetProcessTimeLow());
+            begin(Action::Root,{View::Queue,{},{}});
+        } else {
+            // Le catalogue avance avec la lecture uniquement si la sélection
+            // suit encore la piste. Ne jamais remplacer une autre page ouverte.
+            bool follow=!ui.settings && !ui.sidebar && !ui.searchFocus &&
+                        ui.queue.matches(ui.page) && ui.cursor==ui.queue.index;
+            bool more=incoming.size()>pageSize;
+            if (more) incoming.resize(pageSize);
+            ui.queue.assign(current.page,std::move(incoming),more);
+            ui.queue.index=std::min(current.index,int(ui.queue.tracks.size())-1);
+            if (follow) {
+                ui.page=current.page;
+                ui.more=more;
+                ui.songs=ui.queue.tracks;
+            }
+            if (follow || ui.page.view==View::Queue) input::selectList(ui,ui.queue.index);
+        }
+        begin(Action::Queued,{},ui.queue.index);
+        return;
+    }
     if (current.page.highlights()) incoming = ui.overview[current.page.category];
     if ((action == Action::Flip || action == Action::FlipPlay) && incoming.empty()) {
         ui.message = tr("Fin de la liste.","End of the list.");
@@ -399,7 +440,7 @@ void finishPage() {
     ui.sidebar = false;
     ui.songs = std::move(incoming);
     ui.listScroll=restore;
-    input::selectList(ui,current.index);
+    input::selectList(ui,ui.page.view==View::Queue ? ui.queue.index : current.index);
     if (ui.page.view==View::Home) {
         int row=std::clamp(current.index,0,int(categories.size())-1);
         input::selectHome(ui,row,ui.columns[row]);
@@ -409,11 +450,15 @@ void finishPage() {
     if (action == Action::FlipPlay) begin(Action::Play, {}, ui.cursor);
 }
 
+void changeTrack(int step, bool automatic=false);
+
 void finish() {
+    if (ui.albumsLoaded>=0) ui.albumsLoaded=albumsDone;
     if (ui.busy && http.done) {
+        ui.albumsLoaded=-1;
         http.join();
         ui.busy=false;
-        const bool library=current.page.view==View::Library;
+        const bool library=current.page.view==View::Library && current.action!=Action::QueuePage;
         const int offset=current.page.offset;
         if (!pageStop) {
             if (library) {
@@ -428,6 +473,10 @@ void finish() {
             candidate={};
             ui.message.clear();
         }
+    }
+    if (autoPending && !ui.busy && !ui.typing) {
+        autoPending=false;
+        changeTrack(1,true);
     }
     if (ui.mode==Mode::Idle || !music.done || !audio.done) return;
     music.join();
@@ -444,6 +493,11 @@ void finish() {
     } else if (!music.error.empty()) ui.message=music.error;
     else if (!audio.error.empty()) ui.message=audio.error;
     else if (mode==Mode::Test) ui.message=tr("Test terminé. Tu dois entendre trois notes.","Test complete. You should have heard three notes.");
+    else if (stream.eof) {
+        // Le thread audio met aussi stop à la fin normale. Seul ui.stopping
+        // signale une interruption demandée (arrêt, saut, recherche temporelle).
+        changeTrack(1,true);
+    }
 }
 
 void changeLoginMode() {
@@ -542,7 +596,7 @@ void flip(int step, bool play = false, bool edge = false) {
 }
 
 void scrollList(int delta) {
-    const int count = ui.songs.size();
+    const int count = ui.rows().size();
     if (!count) {
         if (delta < 0 && ui.page.offset) flip(-1);
         return;
@@ -562,14 +616,19 @@ void search() {
 }
 
 void focusMenu(bool active) {
-    ui.searchFocus=false;
+    ui.searchFocus=ui.shuffleFocus=false;
     ui.sidebar=active;
     ui.menu=sectionMenu();
 }
 
 void chooseSong(const Song &item,int index) {
-    if (ui.mode==Mode::Music && item.id==ui.playing.id) stream.paused=!stream.paused;
-    else begin(Action::Play,{},index);
+    const bool queued=ui.page.view==View::Queue;
+    Page source=ui.page;
+    if (source.view==View::Home) source.category=ui.cursor;
+    bool same=queued || (!ui.queue.shuffled && ui.queue.matches(source));
+    if (ui.mode==Mode::Music && same && index==ui.queue.index && item.id==ui.playing.id)
+        stream.paused=!stream.paused;
+    else begin(queued ? Action::Queued : Action::Play,{},index);
 }
 
 void chooseHome() {
@@ -582,18 +641,37 @@ void chooseHome() {
     else begin(Action::Child,{kind==Content::Artists ? View::Artist : View::Album,item.id,item.title});
 }
 
-void changeTrack(int step) {
-    if (queue.empty()) return;
-    const int count=queue.size();
-    int next=playingIndex+step;
-    bool same=ui.page.view==queuePage.view && ui.page.id==queuePage.id &&
-              ui.page.offset==queuePage.offset && ui.page.title==queuePage.title;
-    if (same && ui.page.catalog() && (next<0 || next>=count)) { flip(step,true,true); return; }
-    next=(next+count)%count;
-    if (same && ui.page.view==View::Home && ui.cursor==queuePage.category &&
-        next<int(ui.overview[ui.cursor].size()) && ui.overview[ui.cursor][next].id==queue[next].id)
-        input::selectHome(ui,ui.cursor,next);
-    else if (same && next<int(ui.songs.size()) && ui.songs[next].id==queue[next].id) input::selectList(ui,next);
+void changeTrack(int step, bool automatic) {
+    auto &queue=ui.queue;
+    int next=0;
+    switch (queue.advance(step,automatic,next)) {
+        case PlayQueue::Step::End: return;
+        case PlayQueue::Step::Page: {
+            // Seul le passage de page doit attendre la requête en cours ou
+            // la fermeture du clavier. Les titres déjà listés restent jouables.
+            if (automatic && (ui.busy || ui.typing)) {
+                autoPending=true;
+                return;
+            }
+            auto page=queue.source;
+            page.offset+=step*pageSize;
+            begin(Action::QueuePage,page,next);
+            return;
+        }
+        case PlayQueue::Step::Track: break;
+    }
+    if (!ui.settings && !ui.searchFocus && !ui.shuffleFocus) {
+        if (ui.page.view==View::Queue) {
+            if (!automatic || ui.cursor==queue.index) input::selectList(ui,next);
+        } else if (ui.page.view==View::Home && queue.source.view==View::Home &&
+                   ui.cursor==queue.source.category && (!automatic || ui.columns[ui.cursor]==queue.index) &&
+                   next<int(ui.overview[ui.cursor].size()) && ui.overview[ui.cursor][next].id==queue.tracks[next].id) {
+            input::selectHome(ui,ui.cursor,next);
+        } else if (!queue.shuffled && queue.matches(ui.page) && (!automatic || ui.cursor==queue.index) &&
+                   next<int(ui.songs.size()) && ui.songs[next].id==queue.tracks[next].id) {
+            input::selectList(ui,next);
+        }
+    }
     begin(Action::Queued,{},next);
 }
 
@@ -613,7 +691,7 @@ void controls(unsigned keys) {
     }
     if (ui.settings) { formControls(keys); return; }
     if (keys & SCE_CTRL_CIRCLE) {
-        if (ui.sidebar || ui.searchFocus) focusMenu(false);
+        if (ui.sidebar || ui.searchFocus || ui.shuffleFocus) focusMenu(false);
         else if (!history.empty()) begin(Action::Back, history.back().page, history.back().index);
         else if (ui.mode==Mode::Music && !stream.paused) stop();
         else focusMenu(true);
@@ -635,8 +713,19 @@ void controls(unsigned keys) {
     }
     if (ui.searchFocus) {
         if (keys & SCE_CTRL_LEFT) focusMenu(true);
-        else if (keys & SCE_CTRL_DOWN) ui.searchFocus=false;
-        else if (keys & SCE_CTRL_CROSS) search();
+        else if (keys & SCE_CTRL_DOWN) {
+            ui.searchFocus=false;
+            ui.shuffleFocus=ui.canShuffle();
+        } else if (keys & SCE_CTRL_CROSS) search();
+        return;
+    }
+    if (ui.shuffleFocus) {
+        if (keys & SCE_CTRL_LEFT) focusMenu(true);
+        else if (keys & (SCE_CTRL_UP | SCE_CTRL_RIGHT)) {
+            ui.shuffleFocus=false;
+            ui.searchFocus=true;
+        } else if (keys & SCE_CTRL_DOWN) ui.shuffleFocus=false;
+        else if (keys & SCE_CTRL_CROSS) begin(Action::Shuffle,ui.page);
         return;
     }
     if (keys & SCE_CTRL_TRIANGLE) {
@@ -657,11 +746,15 @@ void controls(unsigned keys) {
         return;
     }
     if (keys & SCE_CTRL_LEFT) { focusMenu(true); return; }
+    if ((keys & SCE_CTRL_UP) && !ui.cursor && ui.canShuffle()) {
+        ui.shuffleFocus=true;
+        return;
+    }
     if ((keys & SCE_CTRL_RIGHT) || ((keys & SCE_CTRL_UP) && !ui.cursor && !ui.page.offset)) {
         ui.searchFocus=true;
         return;
     }
-    const int count=ui.songs.size();
+    const int count=ui.rows().size();
     if (step && ui.page.view==View::Albums) { flip(step); return; }
     if (keys & SCE_CTRL_UP) { scrollList(-1); return; }
     if (keys & SCE_CTRL_DOWN) { scrollList(1); return; }
@@ -669,10 +762,13 @@ void controls(unsigned keys) {
     if (ui.cursor<0 || ui.cursor>=count) input::selectList(ui,ui.cursor);
     if (step && ui.page.playable()) {
         if (ui.page.catalog() && (ui.cursor+step<0 || ui.cursor+step>=count)) flip(step,true,true);
-        else begin(Action::Play,{},(ui.cursor+count+step)%count);
+        else {
+            input::selectList(ui,(ui.cursor+count+step)%count);
+            chooseSong(ui.rows()[ui.cursor],ui.cursor);
+        }
     } else if (step) input::selectList(ui,ui.cursor+5*step);
     else if (keys & SCE_CTRL_CROSS) {
-        const auto &item=ui.songs[ui.cursor];
+        const auto &item=ui.rows()[ui.cursor];
         if (ui.page.playable()) chooseSong(item,ui.cursor);
         else {
             auto view=ui.page.artists() ? View::Artist :
@@ -708,9 +804,10 @@ void gesture(input::Event e) {
         } else if (x>=218 && x<=934 && y>=193 && y<193+44*(ui.submitRow()+1)) {
             ui.focus = (y-193)/44;
             controls(SCE_CTRL_CROSS);
-        } else if (y>=458 && x<220) controls(SCE_CTRL_CROSS);
-        else if (y>=458 && x<410) controls(SCE_CTRL_CIRCLE);
-        else if (y>=458 && x>=660 && ui.hasVault) controls(SCE_CTRL_TRIANGLE);
+        } else if (y>=458 && x<179) controls(SCE_CTRL_CROSS);
+        else if (y>=458 && x<356) controls(SCE_CTRL_CIRCLE);
+        else if (y>=458 && x<536) controls(SCE_CTRL_SQUARE);
+        else if (y>=458 && x>=706 && ui.hasVault) controls(SCE_CTRL_TRIANGLE);
         else if (x<192 && ui.connected) controls(SCE_CTRL_CIRCLE);
         return;
     }
@@ -788,6 +885,9 @@ void gesture(input::Event e) {
             input::selectHome(ui,r,ui.first[r]+col);
             chooseHome();
         }
+    } else if (ui.canShuffle() && x>=input::shuffleLeft && x<input::shuffleLeft+input::shuffleWidth &&
+               y>=input::shuffleTop && y<input::shuffleTop+input::shuffleHeight) {
+        begin(Action::Shuffle,ui.page);
     } else if (y>=181 && y<input::firstRow && ui.page.paginated() && x>=775) {
         if (x<819) flip(-1);
         else if (x>=892) flip(1);
@@ -821,7 +921,7 @@ struct TouchPanel {
         gesture(finger.update(data.reportNum,std::clamp(x,0,959),std::clamp(y,0,543),
                               !ui.settings && home,
                               !ui.settings && ui.mode==Mode::Music && ui.playing.seconds>0,
-                              home ? ui.homeScroll : ui.listScroll,ui.settings ? 0 : int(ui.songs.size()),
+                              home ? ui.homeScroll : ui.listScroll,ui.settings ? 0 : int(ui.rows().size()),
                               !ui.settings && ui.page.paginated()));
     }
 };
@@ -920,7 +1020,7 @@ int main() {
             sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
         drawScreen(ui);
         if (checkFirstFrame) {
-            libraryStatus("rendered",ui.page.offset,int(ui.songs.size()));
+            libraryStatus("rendered",ui.page.offset,int(ui.rows().size()));
             checkFirstFrame=false;
         }
     }

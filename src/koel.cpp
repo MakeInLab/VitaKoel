@@ -9,6 +9,7 @@
 #include <fstream>
 #include <memory>
 #include <new>
+#include <unordered_set>
 
 namespace {
 bool parse(const std::string &text, Json::Value &value) {
@@ -487,6 +488,26 @@ std::string loadPage(const Config &config, const Page &page, std::vector<Song> &
         }
     }
     rows = std::move(items);
+    return {};
+}
+
+std::string loadArtistTracks(const Config &config, const std::vector<Song> &albums,
+                             std::vector<Song> &rows, const std::atomic<bool> &stop,
+                             std::atomic<int> &albumsDone) {
+    // Une seule réponse JSON en mémoire à la fois. Ne publier la liste
+    // qu'une fois tous les albums reçus, sans erreur ni annulation.
+    std::unordered_set<std::string> seen;
+    std::vector<Song> tracks;
+    for (const auto &album : albums) {
+        if (stop) return {};
+        std::vector<Song> songs;
+        auto error = loadPage(config, {View::Album, album.id, {}}, songs, stop);
+        if (!error.empty() || stop) return error;
+        for (auto &song : songs)
+            if (seen.insert(song.id).second) tracks.push_back(std::move(song));
+        ++albumsDone;
+    }
+    if (!stop) rows = std::move(tracks);
     return {};
 }
 

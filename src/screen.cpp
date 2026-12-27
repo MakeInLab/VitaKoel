@@ -20,8 +20,8 @@ constexpr Color rule = rgb(0x2b2d40), shade = rgb(0x1b1b2b), active = rgb(0x3027
 constexpr Color paper = rgb(0xf8f5ff), grey = rgb(0xb2b6ce), quiet = rgb(0x9299b5);
 constexpr Color pink = rgb(0xff91bc), lilac = rgb(0xd19bf7), green = rgb(0x76e1bc);
 const char *section(int index) {
-    constexpr const char *fr[]={"Accueil", "Bibliothèque", "Albums", "Artistes", "Playlists", "Favoris", "Paramètres", "Recherche"};
-    constexpr const char *en[]={"Home","Library","Albums","Artists","Playlists","Favorites","Settings","Search"};
+    constexpr const char *fr[]={"Accueil", "Bibliothèque", "Albums", "Artistes", "Playlists", "Favoris", "File de lecture", "Paramètres", "Recherche"};
+    constexpr const char *en[]={"Home","Library","Albums","Artists","Playlists","Favorites","Play queue","Settings","Search"};
     return tr(fr[index],en[index]);
 }
 vita2d_font *regular = nullptr, *heavy = nullptr;
@@ -104,6 +104,12 @@ void icon(int i, int x, int y, Color c, Color bg) {
         dot(x-4,y-3,5,c); dot(x+4,y-3,5,c);
         for (int j=0; j<9; ++j) rect(x-8+j,y+j,17-j*2,1,c);
         break;
+    case 8:
+        rect(x-9,y-7,18,2,c);
+        rect(x-9,y-1,10,2,c);
+        rect(x-9,y+5,10,2,c);
+        for (int j=0;j<6;++j) rect(x+4+j,y-2+j,1,11-j*2,c);
+        break;
     case 7:
         dot(x,y,8,c); dot(x,y,6,bg); dot(x,y,3,c);
         for (int n=0; n<8; ++n)
@@ -129,7 +135,8 @@ void navigation(const Screen &s) {
             box(12,y-13,4,27,2,focused ? pink : lilac);
         }
         Color fg = selected ? paper : grey;
-        icon(i>=2 ? i+1 : i,35,y,selected ? lilac : grey,bg);
+        int symbol=i==int(View::Queue) ? 8 : i==int(View::Settings) ? 7 : i>=2 ? i+1 : i;
+        icon(symbol,35,y,selected ? lilac : grey,bg);
         text(56,y+6,section(i),17,fg,119,selected);
     }
     text(22,357,"A P P L I C A T I O N",12,quiet,160,true);
@@ -142,7 +149,11 @@ void header(const Screen &s) {
     rect(192,0,768,51,ink);
     rect(192,51,768,1,rule);
     std::string info = s.message;
-    if (s.busy) info = s.settings ? tr("Connexion à Koel…","Signing in to Koel…") : tr("Chargement de la bibliothèque…","Loading library…");
+    if (s.albumsLoaded>=0) {
+        info=tr("Préparation de la file    /    ","Preparing queue    /    ")+
+             std::to_string(s.albumsLoaded)+" / "+std::to_string(s.songs.size())+
+             tr(" albums    /    Rond pour annuler"," albums    /    Circle to cancel");
+    } else if (s.busy) info=s.settings && s.mode==Mode::Idle ? tr("Connexion à Koel…","Signing in to Koel…") : tr("Chargement…","Loading…");
     if (s.mode == Mode::Test) info = tr("Test sonore en cours…","Playing test tones…");
     if (s.stopping) info = tr("Changement de lecture…","Switching playback…");
     bool canSearch=!s.settings && !s.busy && !s.stopping && s.mode!=Mode::Test;
@@ -202,7 +213,21 @@ void hero(const Screen &s) {
     const bool detail = !s.settings && !s.page.title.empty();
     std::string eyebrow = tr("V O T R E    U N I V E R S    M U S I C A L","Y O U R    M U S I C");
     std::string first, second, sub;
-    if (s.page.catalog()) {
+    if (s.page.view==View::Queue) {
+        const auto &q=s.queue;
+        first=tr("File de ","Play ");
+        second=tr("lecture","queue");
+        eyebrow=q.shuffled ? tr("L E C T U R E    A L É A T O I R E","S H U F F L E") :
+                              tr("O R D R E    D E    L E C T U R E","P L A Y B A C K    O R D E R");
+        if (q.tracks.empty()) sub=tr("Lance un morceau pour créer une file.","Play a song to start a queue.");
+        else if (q.source.catalog()) {
+            sub=std::string(section(int(q.source.view))) + "    /    " +
+                std::to_string(q.source.offset+1) + " – " + std::to_string(q.source.offset+q.tracks.size());
+            if (q.more) sub+=tr("    /    Suite automatique","    /    More songs follow");
+        } else if (q.source.view==View::Home || q.source.highlights()) sub=categories[q.source.category].label();
+        else if (!q.source.title.empty()) sub=q.source.title;
+        else sub=q.source.view==View::Favorites ? section(int(View::Favorites)) : tr("Sélection","Selection");
+    } else if (s.page.catalog()) {
         bool search = s.page.view == View::Search;
         eyebrow = search ? tr("R E C H E R C H E","S E A R C H") : tr("B I B L I O T H È Q U E","L I B R A R Y");
         first = search ? s.page.title : tr("Tous les ","All ");
@@ -215,6 +240,7 @@ void hero(const Screen &s) {
         first = s.page.highlights() ? categories[s.page.category].label() :
                 detail ? s.page.title : section(s.section);
         sub = s.page.view == View::Albums ? tr("Par ordre alphabétique    /    Page ","Alphabetical order    /    Page ") + std::to_string(s.page.offset/pageSize+1) :
+              s.canShuffle() ? tr("Haut depuis la première ligne pour mélanger les titres.","Press Up on the first row to shuffle tracks.") :
               s.page.playable() ? tr("Choisis un morceau pour lancer la lecture.","Choose a song to start playback.") :
               s.page.artists() ? tr("Choisis un artiste pour parcourir ses albums.","Choose an artist to browse their albums.") :
               s.page.view == View::Playlists ? tr("Retrouve les playlists de ton serveur.","Browse playlists on your server.") : tr("Choisis un album pour voir les titres.","Choose an album to see its tracks.");
@@ -331,14 +357,16 @@ void home(const Screen &s) {
 
 void libraryRows(const Screen &s) {
     const bool playable=s.page.playable();
-    const int count=s.songs.size();
+    const int count=s.rows().size();
     int top = input::topRow(s);
     const int lines=input::visible+(s.listScroll%input::rowHeight!=0);
     for (int i=top; i<std::min(count,top+lines); ++i) {
-        const auto &song = s.songs[i];
+        const auto &song = s.rows()[i];
         int y = input::firstRow + i*input::rowHeight - s.listScroll;
-        bool selected = i==s.cursor && !s.sidebar && !s.searchFocus;
-        bool playing = s.mode == Mode::Music && song.id == s.playing.id;
+        bool selected = i==s.cursor && !s.sidebar && !s.searchFocus && !s.shuffleFocus;
+        bool byIndex=s.page.view==View::Queue || (!s.queue.shuffled && s.queue.matches(s.page));
+        bool playing = playable && s.mode==Mode::Music && song.id==s.playing.id &&
+                       (!byIndex || s.queue.index==i);
         if (selected) box(218,y,716,44,9,active);
         else if (i>top && (s.sidebar || s.cursor!=i-1)) rect(226,y-1,695,1,shade);
         tile(229,y+5,song,34,playing && !s.paused);
@@ -364,10 +392,27 @@ void library(const Screen &s) {
     rect(192,input::listBottom,768,458-input::listBottom,ink);
     hero(s);
     bool playable = s.page.playable();
-    int count = static_cast<int>(s.songs.size());
+    int count = static_cast<int>(s.rows().size());
     std::string heading = playable ? tr("Morceaux","Songs") : s.page.artists() ? tr("Artistes","Artists") :
         s.page.view == View::Playlists ? "Playlists" : "Albums";
     text(219,211,heading,20,paper,300,true);
+    if (s.canShuffle()) {
+        constexpr int left=input::shuffleLeft, top=input::shuffleTop;
+        Color bg=s.shuffleFocus ? pink : active, fg=s.shuffleFocus ? ink : lilac;
+        box(left,top,input::shuffleWidth,input::shuffleHeight,16,bg);
+        const int x=left+27, y=top+16;
+        for (int d : {-1,1}) {
+            line(x-10,y-5*d,x-5,y-5*d,fg);
+            line(x-5,y-5*d,x+4,y+5*d,fg);
+            line(x+4,y+5*d,x+10,y+5*d,fg);
+            line(x+7,y+5*d-3,x+10,y+5*d,fg);
+            line(x+7,y+5*d+3,x+10,y+5*d,fg);
+        }
+        center(left+98,y+6,tr("Aléatoire","Shuffle"),17,fg,113,true);
+    } else if (s.page.view==View::Queue && count && s.mode==Mode::Music) {
+        std::string label=s.paused ? tr("En pause","Paused") : tr("En lecture","Playing");
+        text(410,210,label+"   ·   "+std::to_string(s.queue.index+1),15,pink,200,true);
+    }
     if (s.page.paginated()) {
         bool back = s.page.offset > 0;
         box(779,185,38,32,10,back ? active : shade);
@@ -456,6 +501,10 @@ void circleButton(int x,int y) {
     dot(x,y,14,rgb(0xff8989)); dot(x,y,12,ink);
     dot(x,y,8,rgb(0xff8989)); dot(x,y,6,ink);
 }
+void squareButton(int x,int y) {
+    dot(x,y,14,pink); dot(x,y,12,ink);
+    rect(x-7,y-7,14,14,pink); rect(x-5,y-5,10,10,ink);
+}
 void shoulder(int x,int y,const char *label) {
     box(x-14,y-11,28,22,6,grey); box(x-12,y-9,24,18,4,ink);
     center(x,y+5,label,14,paper,22,true);
@@ -464,22 +513,24 @@ void bottom(const Screen &s) {
     rect(0,458,960,86,bar);
     rect(0,458,960,1,rule);
     if (s.settings) {
-        crossButton(42,501);
-        text(66,507,tr("Lire / Valider","Play / Confirm"),16,paper,135,true);
-        circleButton(238,501);
-        text(262,507,tr("Retour / Arrêt","Back / Stop"),16,paper,140,true);
-        shoulder(431,501,"L"); shoulder(465,501,"R");
-        text(491,507,tr("Changer de piste","Change track"),16,paper,179,true);
-        dot(688,501,14,grey); dot(688,501,12,ink);
+        crossButton(31,501);
+        text(54,507,tr("Lire / Valider","Play / Confirm"),16,paper,122,true);
+        circleButton(202,501);
+        text(225,507,tr("Retour / Arrêt","Back / Stop"),16,paper,128,true);
+        squareButton(380,501);
+        text(403,507,tr("Lecture / Pause","Play / Pause"),16,paper,131,true);
+        shoulder(560,501,"L"); shoulder(594,501,"R");
+        text(617,507,tr("Pistes","Tracks"),16,paper,85,true);
+        dot(724,501,14,grey); dot(724,501,12,ink);
         constexpr auto tri=rgb(0x6de5cc);
-        line(681,506,688,494,tri); line(688,494,695,506,tri); line(681,506,695,506,tri);
-        text(713,507,s.hasVault ? tr("Actualiser / Reconnecter","Refresh / Reconnect") : tr("Actualiser","Refresh"),16,paper,226,true);
+        line(717,506,724,494,tri); line(724,494,731,506,tri); line(717,506,731,506,tri);
+        text(747,507,s.hasVault ? tr("Actualiser / Reconnecter","Refresh / Reconnect") : tr("Actualiser","Refresh"),16,paper,207,true);
         return;
     }
     bool playing = s.mode == Mode::Music;
     const Song *song = playing ? &s.playing :
-                       s.page.playable() && s.cursor>=0 && s.cursor<int(s.songs.size()) ?
-                       &s.songs[s.cursor] : nullptr;
+                       s.page.playable() && s.cursor>=0 && s.cursor<int(s.rows().size()) ?
+                       &s.rows()[s.cursor] : nullptr;
     if (!playing && s.page.view==View::Home && categories[s.cursor].content==Content::Songs &&
         s.columns[s.cursor]<int(s.overview[s.cursor].size())) song=&s.overview[s.cursor][s.columns[s.cursor]];
     if (song) {

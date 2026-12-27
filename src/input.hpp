@@ -13,7 +13,8 @@ int sliderOffset(int y);
 int seekSecond(int x,int duration);
 void selectHome(Screen &s,int row,int column);
 constexpr int firstRow = 221, rowHeight = 46, visible = 5;
-constexpr int menuY(int index) { return index == menuCount - 1 ? 381 : 106 + 42 * index; }
+constexpr int menuY(int index) { return index == menuCount - 1 ? 381 : 102 + 37 * index; }
+constexpr int shuffleLeft=410, shuffleWidth=168, shuffleTop=184, shuffleHeight=32;
 constexpr int listHeight=visible*rowHeight, listBottom=firstRow+listHeight;
 constexpr int languageTop=149, languageLeft=399, languageWidth=178;
 int listMax(int rows);
