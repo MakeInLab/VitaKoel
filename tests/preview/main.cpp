@@ -1,6 +1,30 @@
 #include "screen.hpp"
 #include "input.hpp"
 #include <vita2d.h>
+#include "cover.hpp"
+
+// Pochette fictive pour tester le fondu sur une image contrastée.
+static cover::Pixels sampleCover() {
+    constexpr int n=cover::size;
+    cover::Pixels image(n*n*4);
+    for (int y=0;y<n;++y) for (int x=0;x<n;++x) {
+        float t=1-std::abs(y-62)/62.f;
+        unsigned r=50+198*t,g=36+82*t,b=109+16*t;
+        if (std::hypot(x-68,y-44)<18) { r=255; g=217; b=158; }
+        if (y<35 && (x*37+y*71+x*y)%137==0) { r=255; g=234; b=192; }
+        if (y>60 && std::abs(x-68)<3+(105-y)*.34+5*std::sin(y*y)) {
+            r=250; g=160; b=134;
+        }
+        for (int j=0;j<3;++j) {
+            double ridge=49+6*j+8*std::sin(x*.07+j)+3*std::cos(.21*x+j);
+            if (y>=ridge && y<=66+2*j) { r=104-j*36; g=52-j*13; b=114-j*20; }
+        }
+        if (y>86+10*std::sin(x*.054-1)+3*std::sin(x*.18)) { r=28; g=22; b=57; }
+        auto p=image.data()+4*(y*n+x);
+        p[0]=r; p[1]=g; p[2]=b; p[3]=255;
+    }
+    return image;
+}
 
 int main() {
     if (!initScreen()) return 1;
@@ -99,6 +123,26 @@ int main() {
     s.songs={s.playing};
     s.cursor=0;
     save("apercu-recherche.png");
+    s.page={View::Album,"101","Reflets",0,0,"cover-101"};
+    s.section=int(View::Albums);
+    s.songs=s.overview[0];
+    const char *titles[]={"Les lumières du soir","Sur la rive","Sillage","Équinoxe","Dernier reflet"};
+    for (int i=0;i<5;++i) {
+        s.songs[i].artist="Élodie Vasseur";
+        s.songs[i].album="Reflets";
+        s.songs[i].title=titles[i];
+        s.songs[i].cover=s.page.cover;
+    }
+    save("apercu-album-vinyle.png");
+    cover::install(s.page.cover,sampleCover());
+    save("apercu-album.png");
+    language::init("/tmp/preview-language.txt",false);
+    save("apercu-album-en.png");
+    language::init("/tmp/preview-language.txt",true);
+    s.page.cover="absent";
+    cover::install(s.page.cover,{});
+    save("apercu-album-absent.png");
+    cover::clear();
     s.settings=true;
     s.form.challenge="test";
     s.form.secret="secret";

@@ -22,11 +22,15 @@ constexpr Color pink = rgb(0xff91bc), lilac = rgb(0xd19bf7), green = rgb(0x76e1b
 const char *section(int index) {
     constexpr const char *fr[]={"Accueil", "Bibliothèque", "Albums", "Artistes", "Playlists", "Favoris", "File de lecture", "Paramètres", "Recherche"};
     constexpr const char *en[]={"Home","Library","Albums","Artists","Playlists","Favorites","Play queue","Settings","Search"};
+    static_assert(std::size(fr)==std::size(en));
+    if (index<0 || index>=int(std::size(fr))) return tr("Musique","Music");
     return tr(fr[index],en[index]);
 }
 vita2d_font *regular = nullptr, *heavy = nullptr;
 vita2d_pgf *fallback = nullptr;
-vita2d_texture *logo = nullptr, *banner = nullptr;
+vita2d_texture *logo = nullptr, *banner = nullptr, *albumBackground = nullptr;
+vita2d_texture *albumArt=nullptr;
+std::string albumKey;
 
 int measure(const std::string &value, int size, bool bold) {
     if (fallback) return vita2d_pgf_text_width(fallback, size / 22.f, value.c_str());
@@ -208,7 +212,11 @@ void hero(const Screen &s) {
               tr("Saisis l’adresse de Koel sans ajouter /rest ni /api.","Enter the Koel URL without /rest or /api."),16,paper,473);
         return;
     }
-    if (banner) vita2d_draw_texture(banner,218,65);
+    if (s.page.view==View::Album && albumBackground && albumArt &&
+        !albumKey.empty() && albumKey==s.page.cover) {
+        vita2d_draw_texture(albumBackground,218,65);
+        vita2d_draw_texture(albumArt,934-cover::bannerWidth,65);
+    } else if (banner) vita2d_draw_texture(banner,218,65);
     else box(218,65,716,116,15,active);
     const bool detail = !s.settings && !s.page.title.empty();
     std::string eyebrow = tr("V O T R E    U N I V E R S    M U S I C A L","Y O U R    M U S I C");
@@ -277,6 +285,22 @@ std::deque<Entry> cache;
 vita2d_texture *lookup(const std::string &key) {
     if (!key.empty()) for (auto &entry:cache) if (entry.first==key) return entry.second;
     return nullptr;
+}
+
+// Préparer une seule texture de fondu entre deux images. La miniature
+// reste intacte pour l'accueil et le lecteur, même si on change d'album.
+void prepareAlbum(const Screen &s) {
+    if (s.settings || s.page.view!=View::Album || !albumBackground ||
+        s.page.cover.empty() || albumKey==s.page.cover) return;
+    auto source=lookup(s.page.cover);
+    if (!source) return;
+    if (!albumArt) albumArt=vita2d_create_empty_texture(cover::bannerWidth,cover::bannerHeight);
+    albumKey=s.page.cover;
+    if (albumArt) {
+        auto *src=static_cast<const unsigned char *>(vita2d_texture_get_datap(source));
+        auto *dst=static_cast<unsigned char *>(vita2d_texture_get_datap(albumArt));
+        cover::fadeBanner(src,dst);
+    }
 }
 
 // Les pochettes absentes conservent une identité visuelle stable par album.
@@ -577,6 +601,7 @@ bool cached(const std::string &key) {
 }
 void install(const std::string &key,const Pixels &pixels) {
     if (cache.size()>=36) {
+        if (cache.front().first==albumKey) albumKey.clear();
         if (auto t=cache.front().second) {
             vita2d_wait_rendering_done();
             vita2d_free_texture(t);
@@ -597,6 +622,9 @@ void clear() {
     vita2d_wait_rendering_done();
     for (auto &entry:cache) if (entry.second) vita2d_free_texture(entry.second);
     cache.clear();
+    if (albumArt) vita2d_free_texture(albumArt);
+    albumArt=nullptr;
+    albumKey.clear();
 }
 } // namespace cover
 
@@ -611,6 +639,7 @@ bool initScreen() {
     }
     logo = vita2d_load_PNG_file("app0:/logo.png");
     banner = vita2d_load_PNG_file("app0:/banner.png");
+    albumBackground = vita2d_load_PNG_file("app0:/album-bg.png");
     // L'atlas de vita2d réutilise la taille du premier rendu de chaque glyphe.
     // Préparer les lettres des titres avant les petites étiquettes du menu.
     measure("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzàâçèéêîôùûï0123456789.,",33,true);
@@ -618,6 +647,7 @@ bool initScreen() {
 }
 
 void drawScreen(const Screen &s) {
+    prepareAlbum(s);
     vita2d_start_drawing();
     vita2d_clear_screen();
     navigation(s);
@@ -641,6 +671,7 @@ void closeScreen() {
     vita2d_wait_rendering_done();
     if (logo) vita2d_free_texture(logo);
     if (banner) vita2d_free_texture(banner);
+    if (albumBackground) vita2d_free_texture(albumBackground);
     if (regular) vita2d_free_font(regular);
     if (heavy) vita2d_free_font(heavy);
     if (fallback) vita2d_free_pgf(fallback);

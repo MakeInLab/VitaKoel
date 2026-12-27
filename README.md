@@ -1,11 +1,11 @@
 # VitaKoel
 
-[English](README.en.md) · **v0.9.2** · PS Vita · Français et anglais
+[English](README.en.md) · **v0.9.3** · PS Vita
 
-VitaKoel est un client homebrew indépendant qui permet d’écouter sur PS Vita la musique d’un serveur [Koel](https://github.com/koel/koel) auto-hébergé. Parcourez les albums au toucher, retrouvez un titre avec le clavier de la console et lancez la lecture en Wi-Fi.
+VitaKoel est un client homebrew indépendant qui permet d’écouter sur PS Vita la musique d’un serveur [Koel](https://github.com/koel/koel) auto-hébergé. Parcourez les titres au toucher, retrouvez un titre avec le clavier de la console et lancez la lecture en Wi-Fi.
 
 > [!IMPORTANT]
-> **Ce projet est vibecodé.** Une grande partie du code a été produite avec l’aide d’une IA à partir de demandes en langage naturel. Des erreurs peuvent subsister, notamment sur console. Cette version est expérimentale. La version 0.9.2 a été compilée avec VitaSDK et a été testée sur PC et PS Vita.
+> **Ce projet est vibecodé.** Une grande partie du code a été produite avec l’aide d’une IA à partir de demandes en langage naturel. Des erreurs peuvent subsister, notamment sur console. Cette version est expérimentale. La version 0.9.3 a été compilée avec VitaSDK et a été testée sur PC et PS Vita.
 
 ![Accueil de VitaKoel avec les écoutes récentes et les derniers albums](docs/accueil.png)
 
@@ -15,11 +15,11 @@ VitaKoel est un client homebrew indépendant qui permet d’écouter sur PS Vita
 
 Prévoyez une PS Vita capable d’exécuter des homebrews, VitaShell, une connexion Wi-Fi et un serveur Koel accessible en HTTPS avec un certificat reconnu. Vérifiez que le profil Koel propose [Subsonic](https://docs.koel.dev/usage/subsonic).
 
-1. Transférez le VPK sur la console. Si vous partez des sources, suivez la section [Compilation](#compilation).
-2. Fermez toute instance de VitaKoel depuis le LiveArea. Ouvrez le VPK dans VitaShell pour l’installer. La version 0.9.2 conserve l’identifiant `VKEL00001` et réutilise la connexion enregistrée par les versions 0.9 et 0.9.1. La révision interne du paquet Vita est `00.11`.
+1. Transférez le VPK disponible sur la page [Releases](https://github.com/MakeInLab/VitaKoel/releases), sur la console. Si vous voulez build le VPK, suivez la section [Compilation](#compilation).
+2. Ouvrez le VPK dans VitaShell pour l’installer. La version 0.9.3 conserve l’identifiant `VKEL00001` et réutilise la connexion enregistrée depuis la version 0.9.1. La révision interne du paquet Vita est `00.12`.
 3. Dans **Paramètres**, saisissez l’adresse finale de Koel, par exemple `https://musique.example.org/koel`. Omettez `/api`, `/rest` et tout ce qui suit un `#`.
-4. Sélectionnez **E-mail et mot de passe**, puis **Se connecter**. Saisissez le code de double authentification si Koel le demande. Le mode **Clé Subsonic** donne accès aux listes et à la lecture. L’accueil personnalisé nécessite une session Koel ouverte par e-mail.
-5. Ouvrez **Bibliothèque**, choisissez un MP3 et appuyez sur **Croix**. Pour vérifier la sortie audio sans serveur, appuyez sur **Carré** quand le lecteur est à l’arrêt. Trois notes doivent retentir.
+4. Sélectionnez **E-mail et mot de passe**, puis **Se connecter**. Saisissez le code de double authentification si Koel le demande. Le mode **Clé Subsonic** donne accès aux listes et à la lecture. L’accueil personnalisé nécessite une session Koel avec les identifiants.
+5. Choisissez un titre et appuyez sur **Croix**. Pour vérifier la sortie audio sans serveur, appuyez sur **Carré** quand le lecteur est à l’arrêt. Trois notes doivent retentir.
 
 Le réglage **Langue** prend effet immédiatement. **Système** suit la langue de la console au lancement, avec l’anglais par défaut pour les langues non prises en charge. **Français** et **English** permettent de choisir une langue fixe. Le réglage est conservé même sans compte mémorisé.
 
@@ -49,6 +49,15 @@ L’accueil reprend huit rubriques de Koel, dont les écoutes récentes, les rec
 | PS | Revenir au LiveArea pour fermer l’application. |
 
 Le curseur s’affiche dès qu’une liste dépasse cinq lignes. Dans **Bibliothèque**, **Albums** et les résultats de recherche, il représente la page chargée, qui contient jusqu’à 50 entrées. Les flèches près du numéro de page donnent accès aux autres pages.
+
+Sur la page d’un album, la pochette se fond dans la bannière. Le vinyle reste visible pendant le chargement et si la pochette est absente ou illisible.
+
+<details>
+<summary>Voir un exemple de bannière d’album</summary>
+
+![Page de l’album fictif Reflets avec sa pochette à droite](docs/album.png)
+
+</details>
 
 ### File de lecture et mode aléatoire
 

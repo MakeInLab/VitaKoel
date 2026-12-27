@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "VitaSDK")
-project(VitaKoel VERSION 0.9.2 LANGUAGES C CXX)
+project(VitaKoel VERSION 0.9.3 LANGUAGES C CXX)
 include("${VITASDK}/share/vita.cmake")
 
 # Garder le couple en-têtes / bibliothèque du paquet officiel curl-mbedtls.
@@ -56,8 +56,8 @@ if(NOT status EQUAL 0)
   message(FATAL_ERROR "Échec de la création des ressources LiveArea")
 endif()
 # APP_VER utilise deux groupes de chiffres. La révision du paquet augmente
-# aussi pour un correctif. 00.09 = v0.9, 00.10 = v0.9.1, 00.11 = v0.9.2.
-set(LIVEAREA_REV 11)
+# aussi pour un correctif. 00.09 = v0.9, 00.10 = v0.9.1, 00.11 = v0.9.2, 00.12 = v0.9.3.
+set(LIVEAREA_REV 12)
 configure_file(assets/template.xml "${CMAKE_CURRENT_BINARY_DIR}/template.xml" @ONLY)
 vita_create_self(VitaKoel.self VitaKoel)
 math(EXPR SFO_MAJOR "${LIVEAREA_REV} / 100")
@@ -74,6 +74,7 @@ vita_create_vpk(VitaKoel.vpk VKEL00001 VitaKoel.self
   FILE assets/OFL.txt OFL.txt
   FILE LICENSE LICENSE
   FILE "${CMAKE_CURRENT_BINARY_DIR}/banner.png" banner.png
+  FILE "${CMAKE_CURRENT_BINARY_DIR}/album-bg.png" album-bg.png
   FILE "${CMAKE_CURRENT_BINARY_DIR}/logo.png" logo.png
   FILE "${CMAKE_CURRENT_BINARY_DIR}/icon0.png" sce_sys/icon0.png
   FILE "${CMAKE_CURRENT_BINARY_DIR}/bg.png" sce_sys/livearea/contents/bg.png

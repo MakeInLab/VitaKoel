@@ -38,8 +38,28 @@ inline vita2d_texture *vita2d_load_PNG_file(const char *file) {
     assert(cairo_surface_status(t)==CAIRO_STATUS_SUCCESS);
     return t;
 }
+inline cairo_user_data_key_t rawRgba;
 inline void vita2d_draw_texture(vita2d_texture *t,int x,int y) {
-    cairo_set_source_surface(ctx,t,x,y); cairo_paint(ctx);
+    if (!cairo_surface_get_user_data(t,&rawRgba)) {
+        cairo_set_source_surface(ctx,t,x,y); cairo_paint(ctx);
+        return;
+    }
+    // Les textures en mémoire de VitaKoel sont RGBA. Cairo attend du
+    // ARGB32 prémultiplié. Garder les données originales pour le cache.
+    int w=cairo_image_surface_get_width(t), h=cairo_image_surface_get_height(t);
+    auto converted=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,w,h);
+    auto *p=cairo_image_surface_get_data(t);
+    auto *out=reinterpret_cast<unsigned *>(cairo_image_surface_get_data(converted));
+    for (int i=0;i<w*h;++i,p+=4) {
+        unsigned a=p[3];
+        out[i]=(a<<24) | ((p[0]*a/255)<<16) | ((p[1]*a/255)<<8) | (p[2]*a/255);
+    }
+    cairo_surface_mark_dirty(converted);
+    cairo_save(ctx);
+    cairo_set_source_surface(ctx,converted,x,y);
+    cairo_paint(ctx);
+    cairo_restore(ctx);
+    cairo_surface_destroy(converted);
 }
 inline void vita2d_free_texture(vita2d_texture *t) { cairo_surface_destroy(t); }
 inline vita2d_font *vita2d_load_font_file(const char *file) {
@@ -79,7 +99,9 @@ inline void vita2d_free_pgf(...) {}
 
 
 inline vita2d_texture *vita2d_create_empty_texture(int w,int h) {
-    return cairo_image_surface_create(CAIRO_FORMAT_ARGB32,w,h);
+    auto t=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,w,h);
+    cairo_surface_set_user_data(t,&rawRgba,t,nullptr);
+    return t;
 }
 inline void *vita2d_texture_get_datap(vita2d_texture *t) {
     return cairo_image_surface_get_data(t);

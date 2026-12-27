@@ -71,10 +71,11 @@ def vinyl(x, y, size):
     return record(.25 + .16 * ray + .11 * ray**6 + .40 * groove)
 
 
-def banner(x, y):
+def banner(x, y, with_vinyl=True):
     if not rounded(x, y, 716, 116, 16):
         return ink(0)
-    return vinyl(x-578, y-52, 94) or plum(.11 + .66 * (x/716)**2 - .09*y/116)
+    disc = vinyl(x-578, y-52, 94) if with_vinyl else None
+    return disc or plum(.11 + .66 * (x/716)**2 - .09*y/116)
 
 
 # Tracés du lettrage du LiveArea. Le numéro vient de CMake comme le SFO.
@@ -155,4 +156,5 @@ write_png("icon0.png", 128, 128, lambda x, y: logo(x, y, 128))
 write_png("logo.png", 46, 46, lambda x, y: logo(x, y, 46))
 write_png("startup.png", 280, 158, startup)
 write_png("banner.png", 716, 116, banner)
+write_png("album-bg.png", 716, 116, lambda x, y: banner(x, y, False))
 write_png("bg.png", 840, 500, background)

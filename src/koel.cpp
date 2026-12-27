@@ -36,6 +36,10 @@ std::string field(const Json::Value &object, const char *name) {
     return value;
 }
 
+std::string coverId(const Json::Value &item) {
+    return item["coverArt"].isUInt64() ? item["coverArt"].asString() : field(item,"coverArt");
+}
+
 // Le moteur de texte Vita convertit les chaînes en UCS-2. Ne lui transmettre
 // que des caractères complets et représentables, sans toucher aux ID ni aux clés.
 std::string displayField(const Json::Value &object,const char *name) {
@@ -409,7 +413,7 @@ bool loadCover(const Config &config, const std::string &id, std::vector<unsigned
 }
 
 std::string loadPage(const Config &config, const Page &page, std::vector<Song> &rows,
-                     const std::atomic<bool> &stop) {
+                     const std::atomic<bool> &stop, std::string *albumCover) {
     std::string method, args, group, list;
     switch (page.view) {
         case View::Random:
@@ -457,7 +461,7 @@ std::string loadPage(const Config &config, const Page &page, std::vector<Song> &
         if (id.empty()) return;
         Song item;
         item.id = id;
-        item.cover = s["coverArt"].isUInt64() ? s["coverArt"].asString() : field(s,"coverArt");
+        item.cover = coverId(s);
         item.title = displayField(s, page.playable() ? "title" : "name");
 
         item.artist = displayField(s, "artist");
@@ -486,6 +490,24 @@ std::string loadPage(const Config &config, const Page &page, std::vector<Song> &
             if (page.paginated() && items.size()>=pageSize+1) break;
             if (page.view == View::Random && items.size() == 20) break;
         }
+    }
+    if (page.view==View::Album && albumCover) {
+        const auto &album=response[group];
+        // Koel peut donner la pochette sur la fiche, dans la liste des
+        // albums ou sur les pistes. Un champ explicitement vide fait foi.
+        std::string key;
+        if (album.isObject() && album.isMember("coverArt")) key=coverId(album);
+        else {
+            key=page.cover;
+            if (key.empty() || key==page.id) {
+                for (const auto &song:items) if (!song.cover.empty()) {
+                    key=song.cover;
+                    break;
+                }
+            }
+            if (key.empty()) key=page.id;
+        }
+        *albumCover=std::move(key);
     }
     rows = std::move(items);
     return {};

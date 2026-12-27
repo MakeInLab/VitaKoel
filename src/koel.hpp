@@ -58,6 +58,7 @@ struct Page {
     std::string id, title;
     int offset = 0;
     int category = 0;
+    std::string cover{};
     bool highlights() const { return view == View::Highlights; }
     bool artists() const {
         return view == View::Artists || (highlights() && categories[category].content == Content::Artists);
@@ -83,7 +84,7 @@ std::string loadOverview(const Config &config, Overview &out, const std::atomic<
 bool loadCover(const Config &config, const std::string &id, std::vector<unsigned char> &data,
                const std::atomic<bool> &stop);
 std::string loadPage(const Config &config, const Page &page, std::vector<Song> &rows,
-                     const std::atomic<bool> &stop);
+                     const std::atomic<bool> &stop, std::string *albumCover = nullptr);
 std::string loadArtistTracks(const Config &config, const std::vector<Song> &albums,
                              std::vector<Song> &rows, const std::atomic<bool> &stop,
                              std::atomic<int> &albumsDone);

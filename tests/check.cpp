@@ -57,7 +57,19 @@ static void checkLoginAndLibrary(const Config &saved) {
         assert(loadCover(result,fmt,data,stream.stop));
         assert(cover::decode(data,thumb) && thumb.size()==cover::size*cover::size*4);
         assert(thumb[3]==0 && thumb[thumb.size()/2+4*56+3]==255);
+        constexpr int w=cover::bannerWidth,h=cover::bannerHeight;
+        cover::Pixels banner(w*h*4);
+        auto original=thumb;
+        cover::fadeBanner(thumb.data(),banner.data());
+        assert(thumb==original && w%8==0);
+        auto alpha=[&](int x,int y){return banner[4*(y*w+x)+3];};
+        assert(alpha(0,h/2)==0 && alpha(w-1,0)==0 && alpha(w-1,h-1)==0);
+        for (int x=1;x<w;++x) assert(alpha(x-1,h/2)<=alpha(x,h/2));
+        assert(alpha(45,h/2)>0 && alpha(45,h/2)<180 && alpha(w-1,h/2)==255);
+        assert(banner[4*((h/2)*w+w-h/2)]>235); // Le rouge reste visible à droite.
     }
+    assert(loadCover(result,"blank",data,stream.stop));
+    assert(!cover::decode(data,thumb) && thumb.empty());
     assert(!cover::decode({1,2,3},thumb) && thumb.empty());
     assert(!cover::decode(cover::Pixels(2*1024*1024+1),thumb));
     std::cout << "OK : pochettes JPEG, PNG et WebP" << std::endl;
@@ -175,6 +187,16 @@ static void checkLoginAndLibrary(const Config &saved) {
     assert(artist.details(true) == "1 album");
     auto album = visit(View::Artist, 1, artist.id);
     assert(visit(View::Album, 5, album.id).album == album.title);
+    auto albumKey=[&](std::string id,std::string hint={}) {
+        Page page{View::Album,id,"Reflets",0,0,hint};
+        assert(loadPage(result,page,rows,stream.stop,&page.cover).empty());
+        return page.cover;
+    };
+    assert(albumKey("11")=="11" && albumKey("11","jpg")=="jpg");
+    assert(albumKey("number","old")=="123");
+    assert(albumKey("no-art","old").empty() && albumKey("song-art")=="png");
+    assert(albumKey("empty-album")=="webp" && rows.empty());
+    std::cout << "OK : bannière d’album, fondu et absence de pochette" << std::endl;
     auto albums=visit(View::Artist, 2, "multi");
     assert(albums.id==album.id);
     std::vector<Song> tracks;

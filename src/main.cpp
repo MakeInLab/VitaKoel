@@ -86,10 +86,23 @@ cover::Pixels thumb;
 int fetchArt(SceSize,void *) {
     cover::Pixels data;
     thumb.clear();
-    if (loadCover(artConfig,artKey,data,artStop) && !artStop && !cover::decode(data,thumb))
-        thumb.clear();
+    try {
+        if (loadCover(artConfig,artKey,data,artStop) && !artStop && !cover::decode(data,thumb))
+            thumb.clear();
+    } catch (const std::exception &) {
+        thumb.clear(); // Une pochette indisponible ne doit pas interrompre la lecture.
+    }
     art.done=true;
     return 0;
+}
+
+bool requestArt(const std::string &key) {
+    if (key.empty() || cover::cached(key)) return false;
+    artKey=key;
+    artConfig=config;
+    artStop=false;
+    if (!art.start("KoelArt",fetchArt)) cover::install(key,{});
+    return true;
 }
 
 void artwork() {
@@ -99,19 +112,18 @@ void artwork() {
         if (!artStop) cover::install(artKey,thumb);
         artConfig={};
     }
-    if (ui.settings || ui.busy || ui.page.view!=View::Home || !ui.homeReady) return;
+    if (ui.settings || ui.busy) return;
+    if (ui.page.view==View::Album) {
+        requestArt(ui.page.cover);
+        return;
+    }
+    if (ui.page.view!=View::Home || !ui.homeReady) return;
     int last=(ui.homeScroll+2*input::rowStep-1)/input::rowStep;
     for (int r=ui.homeScroll/input::rowStep;r<=last;++r) {
         const auto &row=ui.overview[r];
         int end=std::min(int(row.size()),ui.first[r]+input::columns);
         for (int i=ui.first[r];i<end;++i) {
-            const auto &key=row[i].cover;
-            if (key.empty() || cover::cached(key)) continue;
-            artKey=key;
-            artConfig=config;
-            artStop=false;
-            if (!art.start("KoelArt",fetchArt)) cover::install(key,{});
-            return;
+            if (requestArt(row[i].cover)) return;
         }
     }
 }
@@ -169,7 +181,7 @@ void requestPage() {
     } else if (current.page.view == View::Home || current.page.highlights()) {
         http.error = loadOverview(config, incomingHome, pageStop);
     } else {
-        http.error = loadPage(config, current.page, incoming, pageStop);
+        http.error = loadPage(config, current.page, incoming, pageStop, &current.page.cover);
     }
 }
 
@@ -638,7 +650,7 @@ void chooseHome() {
     auto kind=categories[row].content;
     const auto &item=ui.overview[row][index];
     if (kind==Content::Songs) chooseSong(item,index);
-    else begin(Action::Child,{kind==Content::Artists ? View::Artist : View::Album,item.id,item.title});
+    else begin(Action::Child,{kind==Content::Artists ? View::Artist : View::Album,item.id,item.title,0,0,item.cover});
 }
 
 void changeTrack(int step, bool automatic) {
@@ -773,7 +785,7 @@ void controls(unsigned keys) {
         else {
             auto view=ui.page.artists() ? View::Artist :
                       ui.page.view==View::Playlists ? View::Playlist : View::Album;
-            begin(Action::Child,{view,item.id,item.title});
+            begin(Action::Child,{view,item.id,item.title,0,0,item.cover});
         }
     }
 }

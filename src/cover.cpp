@@ -79,6 +79,7 @@ bool decode(const Pixels &src,Pixels &thumb) {
     if (!ok) return false;
     const int side=std::min(w,h);
     thumb.resize(size*size*4);
+    bool visible=false;
     // Recadrage carré et masque des coins, sans stocker l'image originale.
     for (int y=0;y<size;++y) for (int x=0;x<size;++x) {
         int u=(w-side)/2+(2*x+1)*side/(2*size);
@@ -88,7 +89,55 @@ bool decode(const Pixels &src,Pixels &thumb) {
         float dx=std::max(0.f,12.5f-std::min(x,size-1-x));
         float dy=std::max(0.f,12.5f-std::min(y,size-1-y));
         if (dx>0 && dy>0) dest[3]*=std::clamp(13.5f-std::sqrt(dx*dx+dy*dy),0.f,1.f);
+        if (dest[3]) visible=true;
     }
-    return true;
+    if (!visible) thumb.clear();
+    return visible;
+}
+
+// Conserver la pochette carrée. Prolonger ses couleurs sur la gauche en
+// estompant les détails, puis laisser apparaître le fond de la bannière.
+void fadeBanner(const unsigned char *thumb, unsigned char *out) {
+    constexpr int start=bannerWidth-bannerHeight;
+    auto smooth=[](float v) {
+        v=std::clamp(v,0.f,1.f);
+        return v*v*(3.f-2.f*v);
+    };
+    float edge[size][4]{};
+    for (int y=0;y<size;++y) {
+        for (int x=0;x<16;++x) {
+            const auto *p=thumb+4*(y*size+x);
+            for (int k=0;k<4;++k) edge[y][k]+=p[k]/16.f;
+        }
+    }
+    for (int y=0;y<bannerHeight;++y) {
+        float v=static_cast<float>(y)*(size-1)/(bannerHeight-1);
+        int row=int(v), next=std::min(row+1,size-1);
+        float blurred[4]{};
+        constexpr int blur=27;
+        for (int j=1-blur;j<blur;++j) {
+            int r=std::clamp(row+j,0,size-1);
+            for (int k=0;k<4;++k) blurred[k]+=edge[r][k]*(blur-std::abs(j))/(blur*blur);
+        }
+        for (int x=0;x<bannerWidth;++x) {
+            auto *dest=out+4*(y*bannerWidth+x);
+            const float blend=smooth((x-start)/22.f);
+            const float opacity=smooth((x-12)/float(start+6));
+            float u=std::max(0,x-start)*float(size-1)/(bannerHeight-1);
+            int col=int(u), right=std::min(col+1,size-1);
+            for (int k=0;k<4;++k) {
+                auto sample=[&](int r) {
+                    auto *p=thumb+4*size*r+k;
+                    return p[4*col]+(p[4*right]-p[4*col])*(u-col);
+                };
+                float a=sample(row), b=sample(next);
+                float color=blurred[k]+(a+(b-a)*(v-row)-blurred[k])*blend;
+                dest[k]=static_cast<unsigned char>(std::clamp(color*(k==3 ? opacity : 1.f)+.5f,0.f,255.f));
+            }
+            // Même rayon que les deux coins droits du fond LiveArea.
+            float dx=x+.5f-(bannerWidth-16), dy=15.5f-std::min(y,bannerHeight-1-y);
+            if (dx>0 && dy>0 && dx*dx+dy*dy>256) dest[3]=0;
+        }
+    }
 }
 } // namespace cover

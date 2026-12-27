@@ -137,11 +137,19 @@ class Koel(http.server.BaseHTTPRequestHandler):
             albums = [album, dict(album, id=12)] if data["id"] == "multi" else [album]
             response["artist"] = dict(artist, album=albums)
         elif self.path == "/rest/getAlbum.view":
-            assert data["id"] in (str(album["id"]), "12")
+            assert data["id"] in (str(album["id"]), "12", "no-art", "song-art", "number", "empty-album")
             songs = list(tracks.values())
             if data["id"] == "12":
                 songs = [songs[0], dict(songs[1], id="unique")]
             response["album"] = dict(album, song=songs)
+            if data["id"] == "no-art":
+                response["album"]["coverArt"] = None
+            elif data["id"] == "song-art":
+                response["album"]["song"] = [songs[0], dict(songs[1], coverArt="png")]
+            elif data["id"] == "number":
+                response["album"]["coverArt"] = 123
+            elif data["id"] == "empty-album":
+                response["album"].update(coverArt="webp", song=[])
         elif self.path == "/rest/getPlaylists.view":
             response["playlists"] = {"playlist": [playlist]}
         elif self.path == "/rest/getPlaylist.view":
@@ -151,7 +159,7 @@ class Koel(http.server.BaseHTTPRequestHandler):
             response["starred2"] = {"song": [tracks["17"]]}
         elif self.path == "/rest/getCoverArt.view":
             assert data["size"] == "144" and self.headers["Accept"] == "image/*"
-            assert data["id"] in ("jpg", "png", "webp")
+            assert data["id"] in ("jpg", "png", "webp", "blank")
             self.respond(Path("art."+data["id"]).read_bytes(), "image/"+data["id"])
             return
         elif self.path == "/rest/stream.view":
@@ -179,6 +187,8 @@ with tempfile.TemporaryDirectory() as work:
     for ext in ["jpg", "png", "webp"]:
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:size=456x334",
                         "-frames:v", "1", "-threads", "1", "art."+ext], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=black@0:size=16x16,format=rgba",
+                    "-frames:v", "1", "-threads", "1", "-f", "image2", "-c:v", "png", "art.blank"], check=True)
     for i, fmt in enumerate(["wav", "flac", "mp3", "ogg", "aac"]):
         duration = 8 if fmt in ("wav", "mp3") else 2
         uid = 17 if not i else f"test+{i}&id"

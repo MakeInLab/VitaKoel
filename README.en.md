@@ -1,11 +1,11 @@
 # VitaKoel
 
-[Français](README.md) · **v0.9.2** · PS Vita · English and French
+[Français](README.md) · **v0.9.3** · PS Vita
 
-VitaKoel is an independent homebrew client for streaming music from a self-hosted [Koel](https://github.com/koel/koel) server to a PS Vita. Browse albums by touch, find a song with the Vita keyboard and play it over Wi-Fi.
+VitaKoel is an independent homebrew client for streaming music from a self-hosted [Koel](https://github.com/koel/koel) server to a PS Vita. Browse titles by touch, find a song with the Vita keyboard and play it over Wi-Fi.
 
 > [!IMPORTANT]
-> **This project is vibe-coded.** Much of the code was generated with AI from natural language requests. Bugs may remain, especially on the console. Version 0.9.2 is experimental. It has been built with VitaSDK and tested on a PC and a PS Vita.
+> **This project is vibe-coded.** Much of the code was generated with AI from natural language requests. Bugs may remain, especially on the console. Version 0.9.3 is experimental. It has been built with VitaSDK and tested on a PC and a PS Vita.
 
 ![VitaKoel home screen showing recent plays and new albums](docs/home.png)
 
@@ -15,11 +15,11 @@ VitaKoel is an independent homebrew client for streaming music from a self-hoste
 
 You need a PS Vita that can run homebrew, VitaShell, Wi-Fi and a Koel server reachable over HTTPS with a trusted certificate. Check that [Subsonic](https://docs.koel.dev/usage/subsonic) is available in your Koel profile.
 
-1. Copy the VPK to the Vita. To build it from source, see [Building](#building).
-2. Close VitaKoel from LiveArea if it is running. Open the VPK in VitaShell to install it. Version 0.9.2 keeps the app ID `VKEL00001` and reuses accounts saved by 0.9 and 0.9.1. The internal Vita package revision is `00.11`.
+1. Copy the VPK from the [Releases](https://github.com/MakeInLab/VitaKoel/releases) page to the Vita. To build it from source, see [Building](#building).
+2. Open the VPK in VitaShell to install it. Version 0.9.3 keeps the app ID `VKEL00001` and reuses accounts saved since version 0.9.1. The internal Vita package revision is `00.12`.
 3. In **Settings**, enter the final Koel address, such as `https://music.example.org/koel`. Leave out `/api`, `/rest` and any fragment starting with `#`.
 4. Choose **Email and password**, then **Sign in**. Enter your two-factor code if prompted. **Subsonic key** mode supports browsing and playback. The personalized home screen requires a Koel session created by signing in with email.
-5. Open **Library**, select an MP3 and press **Cross**. To check audio output without a server, press **Square** while the player is idle. You should hear three notes.
+5. Open **Library**, select a title and press **Cross**. To check audio output without a server, press **Square** while the player is idle. You should hear three notes.
 
 **Language** changes take effect immediately. **System** reads the console language at startup and falls back to English for unsupported languages. Choose **Français** or **English** for a fixed language. This preference is saved even if you choose not to remember your account.
 
@@ -49,6 +49,15 @@ Home shows eight sections from Koel, including recent plays, recommendations and
 | PS | Return to LiveArea to close the application. |
 
 The scrollbar appears when a list has more than five rows. In **Library**, **Albums** and search results it represents the current page of up to 50 entries. Use the arrows beside the page number to change pages.
+
+On an album page, the cover art blends into the banner. The vinyl record stays visible while the image loads and if the cover is missing or unreadable.
+
+<details>
+<summary>Preview an album banner</summary>
+
+![Album page for the fictional album Reflets with its cover on the right](docs/album-en.png)
+
+</details>
 
 ### Play queue and shuffle
 
