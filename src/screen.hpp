@@ -23,6 +23,9 @@ struct Screen {
     Song playing;
     std::string message, server;
     Mode mode = Mode::Idle;
+    // Une reprise à l'arrêt n'ouvre ni flux audio ni décodeur.
+    int resumeAt = -1;
+    bool hasTrack() const { return mode==Mode::Music || resumeAt>=0; }
     bool connected = false, busy = false, sidebar = false;
     bool paused = false, stopping = false;
     int cursor = 0, menu = 0, section = 0;

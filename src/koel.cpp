@@ -1,5 +1,6 @@
 #include "language.hpp"
 #include "koel.hpp"
+#include "resume.hpp"
 #include "tls.hpp"
 
 #include <curl/curl.h>
@@ -126,15 +127,21 @@ std::string encode(const std::string &s) {
 // jamais être envoyé à /rest, ni suivre une redirection vers un autre site.
 std::string transfer(const std::string &server, const std::string &path, const std::string &method,
                      const std::string &verb, const std::string &body, const std::string &bearer,
-                     const std::atomic<bool> &stop, Receiver receive, void *target, bool audio = false) {
+                     const std::atomic<bool> &stop, Receiver receive, void *target, bool audio = false,
+                     long *responseCode = nullptr) {
     if (stop) return {};
     TlsReport tls;
     const bool artwork = method=="getCoverArt";
-    tls.channel=audio ? 1 : artwork ? 2 : 0;
+    const bool playbackUpdate=method=="queue" || method=="getPlayQueue" || method=="getSong" || method=="savePlayQueue";
+    tls.channel=playbackUpdate ? 3 : audio ? 1 : artwork ? 2 : 0;
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(nullptr, curl_slist_free_all);
     if (!audio) {
         headers.reset(curl_slist_append(nullptr, artwork ? "Accept: image/*" : "Accept: application/json"));
         if (!headers) return tr("Mémoire insuffisante.","Out of memory.");
+    }
+    if (verb=="PUT") {
+        auto *next=curl_slist_append(headers.get(), "Content-Type: application/json");
+        if (!next) return tr("Mémoire insuffisante.","Out of memory.");
     }
     if (!bearer.empty()) {
         if (bearer.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~+/=|") != std::string::npos)
@@ -155,7 +162,8 @@ std::string transfer(const std::string &server, const std::string &path, const s
             error = "curl " + std::to_string(rc) + " | option " + std::to_string(option);
     };
     set(CURLOPT_URL, url.c_str());
-    if (verb == "POST") set(CURLOPT_POSTFIELDS, body.c_str());
+    if (verb == "POST" || verb == "PUT") set(CURLOPT_POSTFIELDS, body.c_str());
+    if (verb == "PUT") set(CURLOPT_CUSTOMREQUEST, "PUT");
     else if (verb == "DELETE") set(CURLOPT_CUSTOMREQUEST, "DELETE");
     if (headers) set(CURLOPT_HTTPHEADER, headers.get());
     set(CURLOPT_USERAGENT, "VitaKoel/" VK_VERSION);
@@ -163,7 +171,7 @@ std::string transfer(const std::string &server, const std::string &path, const s
     set(CURLOPT_FOLLOWLOCATION, 0L);
     set(CURLOPT_NOSIGNAL, 1L);
     set(CURLOPT_CONNECTTIMEOUT, 12L);
-    if (!audio) set(CURLOPT_TIMEOUT, artwork ? 8L : 25L);
+    if (!audio) set(CURLOPT_TIMEOUT, playbackUpdate ? 7L : artwork ? 8L : 25L);
     set(CURLOPT_WRITEFUNCTION, writeChunk);
     set(CURLOPT_WRITEDATA, &r);
     set(CURLOPT_NOPROGRESS, 0L);
@@ -175,6 +183,7 @@ std::string transfer(const std::string &server, const std::string &path, const s
     if (stop) return {};
     long status = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    if (responseCode) *responseCode=status;
     if (status >= 300 && status < 400) return tr("Redirection refusée. Vérifie l’URL finale de Koel.","Redirect refused. Check the final Koel URL.");
     if ((status == 401 || status == 403) && path == "/api/overview")
         return tr("Session Koel expirée. Reconnecte-toi dans Paramètres.","Koel session expired. Sign in again under Settings.");
@@ -247,6 +256,26 @@ std::string query(const Config &config, const std::string &method, const std::st
 std::string idOf(const Json::Value &item) {
     if (!item.isObject()) return {};
     return item["id"].isUInt64() ? item["id"].asString() : field(item, "id");
+}
+
+Song readItem(const Json::Value &s, bool native, bool playable) {
+    Song item;
+    item.id=idOf(s);
+    if (item.id.empty()) return {};
+    item.title=displayField(s,playable ? "title" : "name");
+    if (native) {
+        item.cover=playable ? (s["album_id"].isUInt64() ? s["album_id"].asString() : field(s,"album_id")) : item.id;
+        item.artist=displayField(s,"artist_name");
+    } else item.cover=coverId(s);
+    if (item.artist.empty()) item.artist=displayField(s,"artist");
+    item.album=displayField(s,native ? "album_name" : "album");
+    item.format=field(s,"suffix");
+    const auto &duration=s[native ? "length" : "duration"];
+    if (duration.isNumeric()) {
+        double seconds=duration.asDouble();
+        if (seconds>0 && seconds<86400) item.seconds=int(seconds+(native ? .5 : 0));
+    }
+    return item;
 }
 
 const Json::Value &payload(const Json::Value &root) {
@@ -373,21 +402,8 @@ std::string loadOverview(const Config &config, Overview &out, const std::atomic<
         recognized = true;
         for (const auto &s : list) {
             if (stop) return {};
-            Song row;
-            row.id = idOf(s);
+            auto row=readItem(s,true,category.content==Content::Songs);
             if (row.id.empty()) continue;
-            const bool music = category.content == Content::Songs;
-            row.cover = music ? (s["album_id"].isUInt64() ? s["album_id"].asString() : field(s,"album_id")) : row.id;
-            row.title = displayField(s, music ? "title" : "name");
-
-            row.artist = displayField(s, "artist_name");
-            if (row.artist.empty()) row.artist = displayField(s, "artist");
-            row.album = displayField(s, "album_name");
-            row.format = field(s, "suffix");
-            if (s["length"].isNumeric()) {
-                double d = s["length"].asDouble();
-                if (d > 0 && d < 86400) row.seconds = static_cast<int>(d + .5);
-            }
             rows[i].push_back(std::move(row));
             if (rows[i].size() == 100) break;
         }
@@ -457,20 +473,8 @@ std::string loadPage(const Config &config, const Page &page, std::vector<Song> &
     std::vector<Song> items;
     if (page.paginated()) items.reserve(pageSize+1);
     auto append = [&](const Json::Value &s) {
-        auto id = idOf(s);
-        if (id.empty()) return;
-        Song item;
-        item.id = id;
-        item.cover = coverId(s);
-        item.title = displayField(s, page.playable() ? "title" : "name");
-
-        item.artist = displayField(s, "artist");
-        item.album = displayField(s, "album");
-        item.format = field(s, "suffix");
-        if (s["duration"].isNumeric()) {
-            double d = s["duration"].asDouble();
-            if (d > 0 && d < 86400) item.seconds = static_cast<int>(d);
-        }
+        auto item=readItem(s,false,page.playable());
+        if (item.id.empty()) return;
         if (!page.playable()) {
             const bool artist = page.view == View::Artists;
             const auto &n = s[artist ? "albumCount" : "songCount"];
@@ -546,4 +550,144 @@ std::string streamSong(const Config &config, const Song &song, const std::atomic
     auto id = encode(song.id);
     if (id.empty()) return tr("Encodage du titre impossible.","Could not encode the track ID.");
     return subsonic(config, "stream", "&format=raw&id=" + id, stop, receive, target);
+}
+
+namespace {
+bool queueRequest(const Config &config,bool &useSubsonic,const std::atomic<bool> &stop,
+                  const char *path,const Json::Value &value,std::string &reply) {
+    Json::StreamWriterBuilder writer;
+    writer["indentation"]="";
+    const bool read=value.isNull();
+    long status=0;
+    reply.clear();
+    auto error=transfer(config.server,path,"queue",read ? "GET" : "PUT",
+                        read ? "" : Json::writeString(writer,value),
+                        config.token,stop,collect,&reply,false,&status);
+    // Les écritures natives de Koel 10 répondent sans contenu.
+    // Une page HTML de connexion avec HTTP 200 ne vaut pas confirmation.
+    if (status==404 || status==405 || status==401) useSubsonic=true;
+    return !stop && error.empty() && status==(read ? 200 : 204);
+}
+
+bool readOrder(const Json::Value &list,bool native,std::vector<Song> &tracks,const std::atomic<bool> &stop) {
+    if (!list.isArray()) return false;
+    tracks.reserve(list.size());
+    for (const auto &entry:list) {
+        if (stop) return false;
+        auto song=readItem(entry,native,true);
+        if (song.id.empty()) return false; // Ne jamais accepter une file partielle.
+        tracks.push_back(std::move(song));
+    }
+    return true;
+}
+
+bool readPosition(const Json::Value &position, bool native, int &seconds) {
+    if (!position.isUInt64()) return false;
+    auto value=position.asUInt64()/(native ? 1 : 1000);
+    if (value>=86400) return false;
+    seconds=int(value);
+    return true;
+}
+} // namespace
+
+bool resume::fetch(const Config &config, Remote &remote, bool &useSubsonic,
+                   const std::atomic<bool> &stop) {
+    if (stop) return false;
+    Remote result;
+    if (!useSubsonic && !config.token.empty()) {
+        std::string reply;
+        if (queueRequest(config,useSubsonic,stop,"/api/queue/state",{},reply)) {
+            Json::Value root;
+            if (!parse(reply,root)) return false;
+            const auto &state=payload(root);
+            if (!readOrder(state["songs"],true,result.tracks,stop)) return false;
+            if (!state["current_song"].isNull()) {
+                result.track=readItem(state["current_song"],true,true);
+                if (result.track.id.empty() || !readPosition(state["playback_position"],true,result.seconds))
+                    return false;
+            }
+        } else if (!useSubsonic) return false;
+    }
+    if (useSubsonic || config.token.empty()) {
+        Json::Value root;
+        if (stop || !query(config,"getPlayQueue",{},stop,root).empty() || stop) return false;
+        const auto &queue=root["playQueue"];
+        if (!queue.isNull() && !queue.isObject()) return false;
+        if (!queue["entry"].isNull() && !readOrder(queue["entry"],false,result.tracks,stop)) return false;
+        auto id=queue["current"].isUInt64() ? queue["current"].asString() : field(queue,"current");
+        if (!id.empty()) {
+            if (!queue["position"].isNull() && !readPosition(queue["position"],false,result.seconds)) return false;
+            auto current=std::find_if(result.tracks.begin(),result.tracks.end(),[&](const Song &s){return s.id==id;});
+            if (current!=result.tracks.end()) result.track=*current;
+            else {
+                // Le titre en cours sur Koel peut être extérieur à la file.
+                Json::Value detail;
+                auto encoded=encode(id);
+                if (stop || encoded.empty() || !query(config,"getSong","&id="+encoded,stop,detail).empty()) return false;
+                result.track=readItem(detail["song"],false,true);
+                if (result.track.id!=id) return false;
+            }
+        }
+    }
+    if (stop) return false;
+    if (result.track.id.empty() && !result.tracks.empty()) result.track=result.tracks.front();
+    const auto &track=result.track;
+    if (!track.id.empty() && ((result.seconds>0 && result.seconds>=track.seconds) ||
+        track.format=="m4a" || track.format=="mp4")) return false;
+    remote=std::move(result);
+    return true;
+}
+
+bool resume::save(const Config &config, const Point &point, const Order &order,
+                  bool &useSubsonic, const std::atomic<bool> &stop) {
+    if (stop || point.song.empty() || point.seconds<0) return false;
+    if (!useSubsonic && !config.token.empty()) {
+        std::string reply;
+        if (!order.empty()) {
+            Json::Value state;
+            auto &songs=state["songs"];
+            for (const auto &id:order) {
+                if (stop || id.empty()) return false;
+                songs.append(id);
+            }
+            if (!queueRequest(config,useSubsonic,stop,"/api/queue/state",state,reply) && !useSubsonic)
+                return false;
+        }
+        if (!useSubsonic && !stop) {
+            Json::Value status;
+            status["song"]=point.song;
+            status["position"]=point.seconds;
+            if (queueRequest(config,useSubsonic,stop,"/api/queue/playback-status",status,reply)) return true;
+        }
+        if (stop || !useSubsonic) return false;
+    }
+
+    // Subsonic écrit toujours la file et le point ensemble. Pour une simple
+    // mise à jour de position, conserver le dernier ordre reçu du serveur.
+    if (stop || config.apiKey.empty() || order.size()>990) return false;
+    auto current=encode(point.song);
+    if (current.empty()) return false;
+    std::string args;
+    auto append=[&](const std::string &id) {
+        auto encoded=encode(id);
+        if (stop || encoded.empty()) return false;
+        args+="&id="+encoded;
+        return true;
+    };
+    if (!order.empty()) {
+        for (const auto &id:order) if (!append(id)) return false;
+    } else {
+        Json::Value state;
+        if (!query(config,"getPlayQueue",{},stop,state).empty() || stop) return false;
+        const auto &queue=state["playQueue"];
+        if (!queue.isNull() && !queue.isObject()) return false;
+        const auto &entries=queue["entry"];
+        // Garder une marge sous la limite usuelle de variables POST de PHP.
+        if (!entries.isNull() && (!entries.isArray() || entries.size()>990)) return false;
+        for (const auto &item:entries) if (!append(idOf(item))) return false;
+    }
+    if (args.empty()) args="&id="+current;
+    args+="&current="+current+"&position="+std::to_string(int64_t(point.seconds)*1000);
+    Json::Value response;
+    return query(config,"savePlayQueue",args,stop,response).empty() && !stop;
 }

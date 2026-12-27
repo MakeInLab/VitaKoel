@@ -13,7 +13,7 @@ extern "C" {
 }
 
 void Stream::reset(unsigned offset) {
-    stop = paused = eof = complete = false;
+    stop = paused = eof = complete = ready = false;
     head = tail = 0;
     startSample = samples = offset;
     seeking = offset != 0;
@@ -22,7 +22,7 @@ void Stream::reset(unsigned offset) {
 bool Stream::replay(unsigned offset) {
     if (!complete || !head || head > capacity) return false;
     tail = 0;
-    stop = paused = false;
+    stop = paused = ready = false;
     eof = true;
     startSample = samples = offset;
     seeking = offset != 0;
@@ -87,11 +87,14 @@ struct Audio {
             std::memmove(buffer,buffer+2*count,used*2*sizeof(int16_t));
         }
         stream.seeking=false;
+        // Une recherche en pause peut être confirmée sans émettre de son.
+        if (stream.paused && !stream.stop) stream.ready=true;
         while (stream.paused && !stream.stop) waitMs(15);
         std::fill(buffer + 2 * used, buffer + 2 * Stream::block, 0);
         if (stream.stop || !output(buffer)) return false;
         started = true;
         stream.samples += used;
+        stream.ready=true;
         used = 0;
         return true;
     }

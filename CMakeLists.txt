@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "VitaSDK")
-project(VitaKoel VERSION 0.9.3 LANGUAGES C CXX)
+project(VitaKoel VERSION 1.0 LANGUAGES C CXX)
 include("${VITASDK}/share/vita.cmake")
 
 # Garder le couple en-têtes / bibliothèque du paquet officiel curl-mbedtls.
@@ -18,6 +18,7 @@ if(NOT extracted EQUAL 0)
 endif()
 add_executable(VitaKoel src/main.cpp src/keyboard.cpp src/screen.cpp src/koel.cpp src/tls.cpp src/player.cpp
                          src/vault.cpp src/input.cpp src/cover.cpp src/language.cpp)
+include(tools/avif.cmake)
 target_compile_definitions(VitaKoel PRIVATE VK_VERSION="${PROJECT_VERSION}")
 target_include_directories(VitaKoel BEFORE PRIVATE "${CURL_ROOT}/arm-vita-eabi/include")
 target_compile_features(VitaKoel PRIVATE cxx_std_17)
@@ -56,8 +57,8 @@ if(NOT status EQUAL 0)
   message(FATAL_ERROR "Échec de la création des ressources LiveArea")
 endif()
 # APP_VER utilise deux groupes de chiffres. La révision du paquet augmente
-# aussi pour un correctif. 00.09 = v0.9, 00.10 = v0.9.1, 00.11 = v0.9.2, 00.12 = v0.9.3.
-set(LIVEAREA_REV 12)
+# aussi pour un correctif. 00.09 = v0.9, 00.10 = v0.9.1, 00.11 = v0.9.2, 00.12 = v0.9.3, 01.00 = v1.0.
+set(LIVEAREA_REV 100)
 configure_file(assets/template.xml "${CMAKE_CURRENT_BINARY_DIR}/template.xml" @ONLY)
 vita_create_self(VitaKoel.self VitaKoel)
 math(EXPR SFO_MAJOR "${LIVEAREA_REV} / 100")
@@ -73,6 +74,9 @@ vita_create_vpk(VitaKoel.vpk VKEL00001 VitaKoel.self
   FILE assets/Lato-Bold.ttf Lato-Bold.ttf
   FILE assets/OFL.txt OFL.txt
   FILE LICENSE LICENSE
+  FILE "${avif_src}/LICENSE" licenses/libavif.txt
+  FILE "${aom_src}/LICENSE" licenses/libaom.txt
+  FILE "${aom_src}/PATENTS" licenses/libaom-patents.txt
   FILE "${CMAKE_CURRENT_BINARY_DIR}/banner.png" banner.png
   FILE "${CMAKE_CURRENT_BINARY_DIR}/album-bg.png" album-bg.png
   FILE "${CMAKE_CURRENT_BINARY_DIR}/logo.png" logo.png

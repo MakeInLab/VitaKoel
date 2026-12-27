@@ -1,11 +1,11 @@
 # VitaKoel
 
-[Français](README.md) · **v0.9.3** · PS Vita
+[Français](README.md) · **v1.0** · PS Vita
 
 VitaKoel is an independent homebrew client for streaming music from a self-hosted [Koel](https://github.com/koel/koel) server to a PS Vita. Browse titles by touch, find a song with the Vita keyboard and play it over Wi-Fi.
 
 > [!IMPORTANT]
-> **This project is vibe-coded.** Much of the code was generated with AI from natural language requests. Bugs may remain, especially on the console. Version 0.9.3 is experimental. It has been built with VitaSDK and tested on a PC and a PS Vita.
+> **This project is vibe-coded.** Much of the code was generated with AI from natural language requests. Bugs may remain, especially on the console. Version 1.0 is experimental. It has been built with VitaSDK and tested on a PC and a PS Vita.
 
 ![VitaKoel home screen showing recent plays and new albums](docs/home.png)
 
@@ -16,7 +16,7 @@ VitaKoel is an independent homebrew client for streaming music from a self-hoste
 You need a PS Vita that can run homebrew, VitaShell, Wi-Fi and a Koel server reachable over HTTPS with a trusted certificate. Check that [Subsonic](https://docs.koel.dev/usage/subsonic) is available in your Koel profile.
 
 1. Copy the VPK from the [Releases](https://github.com/MakeInLab/VitaKoel/releases) page to the Vita. To build it from source, see [Building](#building).
-2. Open the VPK in VitaShell to install it. Version 0.9.3 keeps the app ID `VKEL00001` and reuses accounts saved since version 0.9.1. The internal Vita package revision is `00.12`.
+2. Open the VPK in VitaShell to install it. Version 1.0 keeps the app ID `VKEL00001` and reuses accounts saved since version 0.9.1. The internal Vita package revision is `01.00`.
 3. In **Settings**, enter the final Koel address, such as `https://music.example.org/koel`. Leave out `/api`, `/rest` and any fragment starting with `#`.
 4. Choose **Email and password**, then **Sign in**. Enter your two-factor code if prompted. **Subsonic key** mode supports browsing and playback. The personalized home screen requires a Koel session created by signing in with email.
 5. Open **Library**, select a title and press **Cross**. To check audio output without a server, press **Square** while the player is idle. You should hear three notes.
@@ -50,6 +50,8 @@ Home shows eight sections from Koel, including recent plays, recommendations and
 
 The scrollbar appears when a list has more than five rows. In **Library**, **Albums** and search results it represents the current page of up to 50 entries. Use the arrows beside the page number to change pages.
 
+VitaKoel displays album and track covers and artist images in **AVIF, JPEG, PNG and WebP**. Visible artwork loads one image at a time. Files are limited to 2 MiB each, with a maximum resolution of 2,048 × 2,048 pixels for AVIF.
+
 On an album page, the cover art blends into the banner. The vinyl record stays visible while the image loads and if the cover is missing or unreadable.
 
 <details>
@@ -59,6 +61,29 @@ On an album page, the cover art blends into the banner. The vinyl record stays v
 
 </details>
 
+### Resume playback between Koel Web and the Vita
+
+Use the same Koel account on both devices. With Koel 10.0.0, VitaKoel syncs the queue, current track and playback position in the background.
+
+**From Koel Web to the Vita**
+
+Pause the track in your browser and open VitaKoel. Find the list under **Explore → Play queue**. The player shows the track paused at the last saved second. Press **Square** or tap **Play** to resume. The Vita checks the queue every 30 seconds. Press **Triangle** on Home or in the queue to refresh immediately. During playback, the current track and position stay unchanged even when the web queue changes.
+
+**From the Vita to Koel Web**
+
+Select a song or use **Shuffle**. Once playback starts, the new queue replaces the web queue for the same account in the order shown on the Vita. Press **Square** to pause. Give the Vita a few seconds online before putting it to sleep. Open or reload **Koel Web** and press **Play**. VitaKoel sends the playback position when playback starts, every five seconds of progress, after a seek and when you pause.
+
+<details>
+<summary>View the paused player</summary>
+
+![Track ready to resume at 1 minute and 35 seconds on the Vita](docs/resume.png)
+
+</details>
+
+If the current song has been removed from the web queue, it can still play. The Vita then continues with the first track in the queue. When two devices play at once, the last position received by the server wins. The native [Koel Desktop](https://github.com/MakeInLab/Koel-Desktop-2.0) client keeps its own queue.
+
+With email sign-in, VitaKoel sends a new order to Koel’s native API when the list changes. Playback position updates are separate. With a key alone, VitaKoel uses the Subsonic methods `getPlayQueue`, `getSong` for tracks outside the queue, and `savePlayQueue`. In this mode, every position update includes the queue. VitaKoel skips uploads for queues larger than 990 entries to avoid truncating them. Sync errors stay silent, so a connection problem may leave the saved position out of date.
+
 ### Play queue and shuffle
 
 Select a track to play the rest of the list from that position. Open **Explore → Play queue** to see the current track in pink. Tap a row or press **Cross** to jump to it. **L** and **R** follow this order even when you browse other pages. Playback stops after the last track. A short gap may occur while the next stream opens.
@@ -67,7 +92,7 @@ On a **playlist**, **album** or **artist** page, tap **Shuffle**, or press **Up*
 
 ![Play queue after shuffling a playlist](docs/queue.png)
 
-The [play queue](src/queue.hpp) stays in memory for the session. In the library and search results, it shows the current batch of up to 50 songs and loads the next batch automatically. Network or decoding errors stop playback.
+The [play queue](src/queue.hpp) stays in memory for the session. In the library and search results, the synced queue covers the current page of up to 50 songs. The Vita loads and syncs the next page when playback reaches it. Network or decoding errors stop playback.
 
 ## From server to headphones
 
@@ -76,7 +101,7 @@ The [play queue](src/queue.hpp) stays in memory for the session. In the library 
 - FFmpeg uses `libavformat` to identify the stream and `libavcodec` to decode it. `libswresample` converts audio to 48 kHz, 16-bit stereo PCM. The Vita feeds `sceAudioOutOutput` blocks of 1,024 samples per channel, around 21 ms of audio per block.
 - Seeking is available when Koel supplies a duration. The track stays paused if you seek while paused. A fully cached track can be replayed from memory. Otherwise the player requests the stream again and reads up to the target, so seeking time depends on file size and Wi-Fi speed.
 
-PC tests cover **MP3, FLAC, WAV, Ogg Vorbis and raw AAC**. M4A and MP4 containers and redirects to external storage are unsupported. This version does not report listening history to Koel.
+PC tests cover **MP3, FLAC, WAV, Ogg Vorbis and raw AAC**. M4A and MP4 containers and redirects to external storage are unsupported. Saving a resume point does not add a play to your listening history.
 
 ## Local data
 
@@ -92,7 +117,7 @@ From the repository root, run this command in PowerShell with Docker Desktop set
 .\build.ps1
 ```
 
-[The build script](build.ps1) uses the `vitasdk/vitasdk:2026.08` image and caches the `curl-mbedtls` package. The initial downloads require network access. [CMake](CMakeLists.txt) verifies the package and builds `build/VitaKoel.vpk` in an offline container.
+[The build script](build.ps1) uses the `vitasdk/vitasdk:2026.08` image and caches the `curl-mbedtls` package and the sources of [libavif](https://github.com/AOMediaCodec/libavif) and [libaom](https://aomedia.googlesource.com/aom/). The initial downloads require network access. [CMake](CMakeLists.txt) verifies the archives, compiles the decoders and builds `build/VitaKoel.vpk` in an offline container.
 
 ### PC tests
 
@@ -101,7 +126,7 @@ On Ubuntu 24.04, install the dependencies and run the test suite from the reposi
 ```sh
 sudo apt install build-essential cmake curl bzip2 xz-utils python3 openssl ca-certificates \
   zlib1g-dev libzstd-dev ffmpeg libjsoncpp-dev libavformat-dev libswresample-dev \
-  libturbojpeg0-dev libpng-dev libwebp-dev
+  libturbojpeg0-dev libpng-dev libwebp-dev libavif-dev libavif-bin
 export VK_TLS_PREFIX="$PWD/build/linux-tls"
 sh tests/prepare-linux.sh
 sh tests/run.sh

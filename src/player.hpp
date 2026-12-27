@@ -14,7 +14,7 @@ public:
     std::atomic<unsigned> samples{0};
 
     // Le cache ne contient que les données compressées de la piste active.
-    std::atomic<bool> complete{false}, seeking{false};
+    std::atomic<bool> complete{false}, seeking{false}, ready{false};
     unsigned startSample = 0;
     void reset(unsigned offset = 0);
     // Appelé après la fin des deux tâches, avant de rouvrir le décodeur.

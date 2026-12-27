@@ -138,7 +138,15 @@ int main() {
     save("apercu-album.png");
     language::init("/tmp/preview-language.txt",false);
     save("apercu-album-en.png");
+    s.resumeAt=95;
+    s.paused=true;
+    s.playing=s.songs[0];
+    s.samples=48000*95;
+    save("apercu-resume-en.png");
     language::init("/tmp/preview-language.txt",true);
+    save("apercu-reprise.png");
+    s.resumeAt=-1;
+    s.paused=false;
     s.page.cover="absent";
     cover::install(s.page.cover,{});
     save("apercu-album-absent.png");

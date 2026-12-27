@@ -1,4 +1,5 @@
 #include "koel.hpp"
+#include "resume.hpp"
 #include "vault.hpp"
 #include "input.hpp"
 #include "cover.hpp"
@@ -27,6 +28,8 @@ static bool sink(const int16_t *pcm) {
     return true;
 }
 
+static void checkResume(const Config &saved, const Config &account);
+
 static void checkLoginAndLibrary(const Config &saved) {
     for (std::string url : {"http://local", "https://a@b", "https://x/ a",
                             "https://x?q=z", "https://x#abc", "https:///", "https://x:bad"})
@@ -42,6 +45,7 @@ static void checkLoginAndLibrary(const Config &saved) {
     assert(result.apiKey == saved.apiKey && result.server == saved.server && login.secret.empty());
     assert(result.token=="42|abc.Test");
     Overview overview;
+    checkResume(saved,result);
     assert(loadOverview(result,overview,stream.stop).empty());
     for (int i=0;i<8;i++) {
         assert(input::homeRow(input::homeY+32+(i%2)*200,(i/2)*400)==i);
@@ -53,7 +57,7 @@ static void checkLoginAndLibrary(const Config &saved) {
     assert(overview[0][0].seconds==123 && overview[0][0].album=="Test" && overview[0][0].artist=="Artiste");
     assert(overview[1][0].id=="11" && overview[1][0].cover=="11" && overview[0][0].cover=="21");
     cover::Pixels data,thumb;
-    for (auto fmt:{"jpg","webp","png"}) {
+    for (auto fmt:{"jpg","webp","png","avif","avif10"}) {
         assert(loadCover(result,fmt,data,stream.stop));
         assert(cover::decode(data,thumb) && thumb.size()==cover::size*cover::size*4);
         assert(thumb[3]==0 && thumb[thumb.size()/2+4*56+3]==255);
@@ -68,11 +72,15 @@ static void checkLoginAndLibrary(const Config &saved) {
         assert(alpha(45,h/2)>0 && alpha(45,h/2)<180 && alpha(w-1,h/2)==255);
         assert(banner[4*((h/2)*w+w-h/2)]>235); // Le rouge reste visible à droite.
     }
+    data.resize(24); // Conteneur AVIF tronqué.
+    assert(!cover::decode(data,thumb) && thumb.empty());
+    assert(loadCover(result,"wide",data,stream.stop));
+    assert(!cover::decode(data,thumb) && thumb.empty());
     assert(loadCover(result,"blank",data,stream.stop));
     assert(!cover::decode(data,thumb) && thumb.empty());
     assert(!cover::decode({1,2,3},thumb) && thumb.empty());
     assert(!cover::decode(cover::Pixels(2*1024*1024+1),thumb));
-    std::cout << "OK : pochettes JPEG, PNG et WebP" << std::endl;
+    std::cout << "OK : pochettes JPEG, PNG, WebP et AVIF 8 et 10 bits, taille et troncature" << std::endl;
     assert(!loadOverview(saved,overview,stream.stop).empty());
     auto rejected=result;
     rejected.token="expired";
@@ -184,9 +192,9 @@ static void checkLoginAndLibrary(const Config &saved) {
     assert(loadPage(result,{View::Search,{},"absent"},rows,stream.stop).empty() && rows.empty());
     std::cout << "OK : bibliothèque paginée et recherche UTF-8" << std::endl;
     auto artist = visit(View::Artists, 1);
-    assert(artist.details(true) == "1 album");
+    assert(artist.details(true) == "1 album" && artist.cover=="avif");
     auto album = visit(View::Artist, 1, artist.id);
-    assert(visit(View::Album, 5, album.id).album == album.title);
+    assert(album.cover=="avif" && visit(View::Album, 5, album.id).album == album.title);
     auto albumKey=[&](std::string id,std::string hint={}) {
         Page page{View::Album,id,"Reflets",0,0,hint};
         assert(loadPage(result,page,rows,stream.stop,&page.cover).empty());
@@ -207,8 +215,142 @@ static void checkLoginAndLibrary(const Config &saved) {
     assert(loadArtistTracks(result,rows,tracks,cancel,albumsDone).empty() && tracks.size()==6);
     auto playlist = visit(View::Playlists, 1);
     assert(visit(View::Playlist, 5, playlist.id).title == "Été");
-    assert(visit(View::Favorites, 1).id == "17");
+    assert(visit(View::Favorites, 1).id == "17" && rows[0].cover=="avif");
     std::cout << "OK : connexion, 2FA, clé directe, sauvegarde, albums, artistes, playlists et favoris" << std::endl;
+}
+
+static void checkResume(const Config &saved, const Config &account) {
+    using namespace resume;
+    Tracker tracker;
+    Point point;
+    bool check=false;
+    std::atomic<bool> cancel{false};
+    Remote remote;
+    assert(fetch(account,remote,tracker.subsonic,cancel) && remote.tracks.empty() && remote.track.id.empty());
+    const Order initial{"17","test+2&id","17"}, reordered{"test+2&id","17","17"};
+    auto ids=[&] {
+        Order order;
+        for (const auto &s:remote.tracks) order.push_back(s.id);
+        return order;
+    };
+    Config web=account;
+    web.token="web-long";
+    assert(fetch(web,remote,tracker.subsonic,cancel) && remote.tracks.size()==127);
+    PlayQueue imported;
+    assert(imported.restore(std::move(remote.tracks),remote.track.id));
+    assert(imported.index==102 && remote.seconds==5 && imported.tracks.back().id=="web-126");
+    int next=-1;
+    assert(imported.advance(1,true,next)==PlayQueue::Step::Track && imported.tracks[next].id=="web-103");
+    std::cout << "OK : file Web de 127 titres, reprise du 103e et enchaînement" << std::endl;
+    web.token="web-list";
+    assert(fetch(web,remote,tracker.subsonic,cancel) && ids()==reordered && remote.track.id==reordered[0]);
+    web.token="web-broken";
+    assert(!fetch(web,remote,tracker.subsonic,cancel) && ids()==reordered);
+    web.token="web-paused";
+    assert(fetch(web,remote,tracker.subsonic,cancel));
+    assert(remote.track.id=="test+2&id" && remote.seconds==3 && remote.track.seconds==8);
+    assert(ids()==Order{"17"});
+    assert(remote.track.title=="Été" && remote.track.artist=="Test" &&
+           remote.track.album=="Reflets" && remote.track.cover=="11");
+    for (auto token:{"web-end","web-negative","web-overflow","web-null","web-invalid"}) {
+        web.token=token;
+        assert(!fetch(web,remote,tracker.subsonic,cancel));
+        assert(remote.track.id=="test+2&id" && remote.seconds==3);
+    }
+    Song track{"17","Été","Test","wav",8,"Reflets"};
+    tracker.changeOrder();
+    tracker.start(track);
+    assert(!tracker.take(point,check)); // Aucun envoi avant le premier échantillon.
+    auto deliver=[&](int seconds,bool first) {
+        assert(tracker.take(point,check) && check==first && point.seconds==seconds);
+        assert(save(account,point,check ? initial : Order{},tracker.subsonic,cancel) && !tracker.subsonic);
+        tracker.complete(point,true);
+        assert(tracker.status==Status::Saved);
+    };
+    tracker.observe(0,false);
+    deliver(0,true);
+    assert(fetch(account,remote,tracker.subsonic,cancel) && remote.seconds==0 && remote.track.id=="17");
+    assert(ids()==initial);
+    tracker.observe(4,false);
+    assert(!tracker.take(point,check));
+    tracker.observe(5,false);
+    deliver(5,false);
+    tracker.observe(7,true);
+    deliver(7,false);
+    assert(fetch(saved,remote,tracker.subsonic,cancel) && remote.track.id=="17" && remote.seconds==7);
+    assert(tracker.matchesSaved(remote));
+    remote.seconds=2;
+    assert(!tracker.matchesSaved(remote));
+    remote.seconds=7;
+    remote.track.id="other";
+    assert(!tracker.matchesSaved(remote));
+    for (int i=0;i<100;++i) tracker.observe(7,true);
+    assert(!tracker.take(point,check));
+    tracker.start(track); // Recherche temporelle, toujours en pause.
+    tracker.observe(3,true);
+    deliver(3,false);
+    assert(!tracker.take(point,check));
+
+    // Une réponse lente ne peut pas valider le morceau suivant.
+    tracker.observe(3,false);
+    Point old;
+    assert(tracker.take(old,check));
+    track.id="test+1&id";
+    tracker.start(track);
+    tracker.observe(0,false);
+    tracker.observe(1,true);
+    tracker.complete(old,true);
+    assert(tracker.status==Status::Saving);
+    deliver(1,false);
+    bool sub=false;
+    // Une modification d'ordre est publiée, les simples pauses n'écrivent que la position.
+    assert(save(account,point,reordered,sub,cancel) && !sub);
+    assert(fetch(account,remote,sub,cancel) && remote.track.id==point.song && remote.seconds==1);
+    assert(ids()==reordered);
+    assert(fetch(saved,remote,sub,cancel) && remote.track.id==point.song && remote.track.format=="flac");
+    assert(ids()==initial);
+    Config rejected=account;
+    rejected.token="html";
+    assert(!save(rejected,point,{},sub,cancel) && !sub);
+    rejected.token="busy";
+    assert(!save(rejected,point,{},sub,cancel) && !sub);
+    cancel=true;
+    assert(!save(account,point,{},sub,cancel));
+    assert(!fetch(account,remote,sub,cancel));
+    cancel=false;
+    assert(save(saved,point,{},sub,cancel)); // Clé seule, millisecondes.
+    assert(save(saved,point,reordered,sub,cancel));
+    assert(!save(saved,point,Order(991,"17"),sub,cancel));
+    rejected.token="expired";
+    assert(fetch(rejected,remote,sub,cancel) && sub && remote.track.id==point.song);
+    assert(ids()==reordered);
+    sub=false;
+    assert(save(rejected,point,{},sub,cancel) && sub);
+    rejected=saved;
+    rejected.apiKey="wrong";
+    assert(!save(rejected,point,{},sub,cancel));
+
+    tracker={};
+    tracker.changeOrder();
+    track.seconds=180;
+    tracker.start(track);
+    tracker.observe(0,false);
+    assert(tracker.take(point,check));
+    tracker.complete(point,false);
+    assert(tracker.status==Status::Failed);
+    tracker.observe(29,false);
+    assert(!tracker.take(point,check));
+    tracker.observe(30,false);
+    assert(tracker.take(point,check) && check);
+    tracker.complete(point,true);
+    tracker.observe(32,false,true);
+    assert(tracker.take(point,check) && point.seconds==32);
+    tracker.changeOrder();
+    tracker.complete(point,true);
+    assert(tracker.orderPending()); // La réponse précédente ne valide pas le nouvel ordre.
+    tracker.acceptOrder();
+    assert(!tracker.orderPending());
+    std::cout << "OK : reprise et file bidirectionnelle, ordre, doublons, pause, clé seule" << std::endl;
 }
 
 static void checkQueue() {
@@ -217,6 +359,15 @@ static void checkQueue() {
     auto &q=s.queue;
     int next=-1;
     assert(q.advance(1,true,next)==Step::End);
+    Song a,b;
+    a.id="a"; b.id="b";
+    assert(q.restore({a,b,a},"b") && q.index==1);
+    q.index=2;
+    assert(!q.restore({a,b,a},"a") && q.index==2);
+    assert(q.restore({b,a,a},"a") && q.index==2);
+    assert(q.restore({b,a},"outside") && q.index==-1);
+    assert(q.advance(1,true,next)==Step::Track && next==0);
+    assert(q.restore({},"") && q.tracks.empty());
     for (auto v:{View::Playlist,View::Album,View::Artist}) {
         s.page.view=v;
         assert(!s.canShuffle());
@@ -453,17 +604,32 @@ int main() {
         auto total=stream.samples.load();
         unsigned offset=(song.format=="mp3" ? 4 : 1)*Stream::rate;
         blocks=nonzero=0;
-        assert(stream.replay(offset));
+        assert(stream.ready);
+        assert(stream.replay(offset) && !stream.ready);
         stream.paused=true;
         std::thread restart([&]{ err=play(stream,sink,false); });
-        for (int i=0;i<200 && stream.seeking;++i) waitMs(5);
-        assert(!stream.seeking && stream.samples==offset);
+        for (int i=0;i<200 && !stream.ready;++i) waitMs(5);
+        assert(stream.ready && !stream.seeking && stream.samples==offset);
         if (song.format=="mp3") {
             std::vector<Song> page;
             cover::Pixels art;
+            // Le point est issu des échantillons après recherche dans le MP3.
+            // La pochette et la bibliothèque utilisent simultanément deux autres canaux TLS.
+            std::thread saving([&]{
+                Config account=config;
+                account.token="42|abc.Test";
+                resume::Tracker tracker;
+                tracker.start(song);
+                tracker.observe(stream.samples/Stream::rate,stream.paused);
+                resume::Point point;
+                bool first=false;
+                assert(tracker.take(point,first) && !first && point.seconds==4);
+                assert(resume::save(account,point,{},tracker.subsonic,stream.stop));
+            });
             std::thread images([&]{assert(loadCover(config,"jpg",art,stream.stop));});
             assert(loadPage(config,{View::Library,{},{}},page,stream.stop).empty());
             images.join();
+            saving.join();
             assert(!art.empty() && page.size()==51 && stream.paused && stream.samples==offset);
         }
         stream.paused=false;
@@ -474,6 +640,27 @@ int main() {
         if (song.format=="mp3") {
             assert(stream.replay(0));
             assert(play(stream,sink,false).empty() && stream.samples==total);
+
+            // Reprendre à froid, sans réutiliser les données de la piste précédente.
+            stream.reset();
+            Config web=config;
+            web.token="web-paused";
+            resume::Remote remote;
+            bool sub=false;
+            assert(resume::fetch(web,remote,sub,stream.stop) && remote.seconds==3);
+            stream.reset(remote.seconds*Stream::rate);
+            blocks=nonzero=0;
+            std::thread download([&]{
+                net=streamSong(config,remote.track,stream.stop,Stream::receive,&stream);
+                stream.eof=true;
+            });
+            err=play(stream,sink,false);
+            stream.stop=true;
+            download.join();
+            assert(net.empty() && err.empty() && stream.ready && !stream.seeking);
+            assert(std::abs(int(stream.samples)-int(total))<2000 && nonzero>0);
+            assert(std::abs(int(blocks*Stream::block)-int(total-3*Stream::rate))<3200);
+            std::cout << "OK : reprise Web vers Vita à 3 s, cinq secondes de MP3 décodées" << std::endl;
         }
     }
     stream.reset();

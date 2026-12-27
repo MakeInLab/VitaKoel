@@ -49,8 +49,8 @@ struct TrustStore {
 CURLcode installRoots(CURL *, void *context, void *data) {
     auto &report = *static_cast<TlsReport *>(data);
     report.entered = true;
-    // Le réseau des pages, des vignettes et du lecteur peut travailler en parallèle.
-    static TrustStore stores[3];
+    // Le réseau des pages, des vignettes, du lecteur et de la reprise peut travailler en parallèle.
+    static TrustStore stores[4];
     TrustStore &store=stores[report.channel];
     report.loaded = store.loaded;
     report.firstFailure = store.firstFailure;

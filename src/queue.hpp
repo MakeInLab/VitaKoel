@@ -26,6 +26,26 @@ struct PlayQueue {
         shuffled = true;
     }
 
+    bool sameOrder(const std::vector<Song> &items) const {
+        return tracks.size()==items.size() && std::equal(tracks.begin(),tracks.end(),items.begin(),
+            [](const Song &a,const Song &b){return a.id==b.id;});
+    }
+
+    // Koel donne l'identifiant courant, sans numéro d'occurrence. Conserver
+    // celle de la Vita si possible, y compris après un mélange.
+    bool restore(std::vector<Song> items,const std::string &current) {
+        const int previous=index;
+        bool changed=!sameOrder(items);
+        if (changed) assign({View::Queue,{},"Koel"},std::move(items));
+        if (previous>=0 && previous<int(tracks.size()) && tracks[previous].id==current) {
+            index=previous;
+        } else {
+            auto match=std::find_if(tracks.begin(),tracks.end(),[&](const Song &s){return s.id==current;});
+            index=match==tracks.end() ? -1 : int(match-tracks.begin());
+        }
+        return changed || previous!=index;
+    }
+
     bool matches(const Page &page) const {
         return page.view == source.view && page.id == source.id && page.offset == source.offset &&
                page.title == source.title && page.category == source.category;
@@ -34,7 +54,12 @@ struct PlayQueue {
     enum class Step { Track, Page, End };
     Step advance(int delta, bool automatic, int &next) const {
         const int count = tracks.size();
-        if (index < 0 || !count) return Step::End;
+        if (!count) return Step::End;
+        if (index<0) {
+            // Le morceau en cours peut être extérieur à la file Web.
+            next=delta>0 ? 0 : count-1;
+            return Step::Track;
+        }
         next = index + delta;
         if (next >= 0 && next < count) return Step::Track;
         if (source.catalog()) {

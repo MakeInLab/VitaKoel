@@ -28,7 +28,7 @@ test_bundle() {
     g++ $flags -std=c++17 -Wall -Wextra -pthread -I"$prefix/include" -I"$work" "$root/src/tls.cpp" \
         check.o koel.o player.o vault.o input.o cover.o language.o -o check -L"$prefix/lib" \
         -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz -lzstd -ljsoncpp \
-        -lavformat -lavcodec -lswresample -lavutil -lturbojpeg -lwebp -lpng
+        -lavformat -lavcodec -lswresample -lavutil -lturbojpeg -lwebp -lpng -lavif
     VK_TEST_BUNDLE="$1" python3 "$root/tests/mock.py"
 }
 test_bundle normal

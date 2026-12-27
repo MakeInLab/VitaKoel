@@ -1,5 +1,6 @@
 #include "language.hpp"
 #include "screen.hpp"
+#include "resume.hpp"
 #include "vault.hpp"
 #include "cover.hpp"
 #include "input.hpp"
@@ -77,7 +78,7 @@ struct Task {
         sceKernelDeleteThread(id);
         id = -1;
     }
-} http, audio, music, art;
+} http, audio, music, art, syncTask;
 std::atomic<bool> pageStop{false}, artStop{false};
 Config artConfig;
 std::string artKey;
@@ -113,11 +114,19 @@ void artwork() {
         artConfig={};
     }
     if (ui.settings || ui.busy) return;
-    if (ui.page.view==View::Album) {
-        requestArt(ui.page.cover);
+    if (ui.hasTrack() && requestArt(ui.playing.cover)) return;
+    if (ui.page.view==View::Album && requestArt(ui.page.cover)) return;
+    if (ui.page.view!=View::Home) {
+        // Les listes défilent parfois plus vite que le réseau. Ne charger
+        // que les lignes actuellement visibles, une requête à la fois.
+        const auto &rows=ui.rows();
+        int top=input::topRow(ui);
+        int lines=input::visible+(ui.listScroll%input::rowHeight!=0);
+        for (int i=top;i<std::min(int(rows.size()),top+lines);++i)
+            if (requestArt(rows[i].cover)) return;
         return;
     }
-    if (ui.page.view!=View::Home || !ui.homeReady) return;
+    if (!ui.homeReady) return;
     int last=(ui.homeScroll+2*input::rowStep-1)/input::rowStep;
     for (int r=ui.homeScroll/input::rowStep;r<=last;++r) {
         const auto &row=ui.overview[r];
@@ -128,7 +137,7 @@ void artwork() {
     }
 }
 
-enum class Action { None, Saved, Login, Root, Child, Back, Refresh, Flip, FlipPlay, Shuffle, QueuePage, Settings, Play, Queued, Seek, Test };
+enum class Action { None, Saved, Login, Root, Child, Back, Refresh, Flip, FlipPlay, Shuffle, QueuePage, Settings, Play, Queued, Seek, Test, Restore };
 struct Destination {
     Action action = Action::None;
     Page page;
@@ -229,6 +238,136 @@ int listen(SceSize, void *) {
     return 0;
 }
 
+// Une seule synchronisation HTTPS à la fois. Ne jamais bloquer la boucle de rendu,
+// la tâche audio ou les requêtes des pages pour attendre le serveur.
+resume::Tracker tracker;
+std::atomic<bool> syncStop{false};
+struct SyncJob {
+    Config account;
+    resume::Point point;
+    resume::Remote remote;
+    resume::Order order;
+    bool reading=false, automatic=false, orderOnly=false;
+    bool subsonic=false, ok=false;
+} syncJob;
+bool refreshResume=false;
+constexpr unsigned resumeIntervalUs=30u*1000000u;
+unsigned lastSync=0;
+resume::Remote pendingResume;
+
+void stop(Destination next = {});
+
+bool canReadState() {
+    if (!ui.connected || ui.settings || ui.typing || ui.stopping || autoPending ||
+        stickSeeking || ui.previewTime>=0 || (ui.busy && (signingIn(current.action) ||
+        current.action==Action::Shuffle || current.action==Action::QueuePage ||
+        current.action==Action::FlipPlay))) return false;
+    if (ui.mode==Mode::Idle) return true;
+    if (ui.mode!=Mode::Music || !stream.ready || stream.seeking) return false;
+    if (!stream.paused) return !tracker.orderPending();
+    // Si la dernière sauvegarde a échoué, garder la pause locale jusqu'à
+    // une actualisation explicite. Une position distante peut être plus ancienne.
+    return tracker.status==resume::Status::Saved ||
+           (tracker.status==resume::Status::Failed && (refreshResume || (syncJob.reading && !syncJob.automatic)));
+}
+
+void restoreTrack() {
+    ui.playing=std::move(pendingResume.track);
+    ui.resumeAt=pendingResume.seconds;
+    pendingResume={};
+}
+
+void applyRemote(resume::Remote remote,bool orderOnly,bool automatic) {
+    // Une mise à jour de la liste reste possible en pleine lecture. La piste
+    // et sa position ne changent alors jamais sous les doigts de l'utilisateur.
+    bool keepPlaying=orderOnly || (ui.mode==Mode::Music && !stream.paused);
+    bool echo=automatic && ui.resumeAt<0 && tracker.matchesSaved(remote);
+    bool restore=!keepPlaying && !echo && !remote.track.id.empty();
+    auto &queue=ui.queue;
+    bool follow=queue.tracks.empty() || ui.cursor==queue.index;
+    const auto &currentId=restore ? remote.track.id : ui.playing.id;
+    if (queue.restore(std::move(remote.tracks),currentId) && ui.page.view==View::Queue)
+        input::selectList(ui,follow ? queue.index : ui.cursor);
+    tracker.acceptOrder();
+    if (!restore) {
+        if (remote.track.id.empty() && ui.resumeAt>=0) {
+            ui.resumeAt=-1;
+            ui.playing={};
+        }
+        return;
+    }
+    int local=ui.resumeAt>=0 ? ui.resumeAt : int(stream.samples/Stream::rate);
+    if (ui.hasTrack() && remote.track.id==ui.playing.id && remote.seconds==local) return;
+    pendingResume=std::move(remote);
+    // Le thread du flux utilise encore ui.playing jusqu'à sa fermeture.
+    if (ui.mode==Mode::Music) stop({Action::Restore,{}});
+    else restoreTrack();
+}
+
+int transferProgress(SceSize,void *) {
+    try {
+        if (syncJob.reading)
+            syncJob.ok=resume::fetch(syncJob.account,syncJob.remote,syncJob.subsonic,syncStop);
+        else
+            syncJob.ok=resume::save(syncJob.account,syncJob.point,syncJob.order,syncJob.subsonic,syncStop);
+    } catch (const std::exception &) {
+        syncJob.ok=false;
+    }
+    syncTask.done=true;
+    return 0;
+}
+
+void finishProgress() {
+    if (!syncStop) {
+        tracker.subsonic=syncJob.subsonic;
+        if (!syncJob.reading) tracker.complete(syncJob.point,syncJob.ok);
+        else if (syncJob.ok && canReadState())
+            applyRemote(std::move(syncJob.remote),syncJob.orderOnly,syncJob.automatic);
+    }
+    vault::wipe(syncJob.account.token);
+    vault::wipe(syncJob.account.apiKey);
+    syncJob={};
+}
+
+void syncProgress() {
+    if (syncTask.id>=0 && syncTask.done) {
+        syncTask.join();
+        finishProgress();
+    }
+    if (ui.mode==Mode::Music && !ui.stopping && stream.ready && !stream.seeking)
+        tracker.observe(int(stream.samples/Stream::rate),stream.paused);
+    if (syncTask.id>=0) {
+        if (syncJob.reading && !canReadState()) syncStop=true;
+        return;
+    }
+    // Les envois ont priorité. Le thread réseau ne lit jamais la file de
+    // l'interface, qui peut changer pendant un transfert.
+    const unsigned now=sceKernelGetProcessTimeLow();
+    bool sendOrder=false;
+    if (tracker.take(syncJob.point,sendOrder)) {
+        if (sendOrder) {
+            syncJob.order.reserve(ui.queue.tracks.size());
+            for (const auto &song:ui.queue.tracks) syncJob.order.push_back(song.id);
+        }
+        if (sendOrder || stream.paused) lastSync=now;
+    } else {
+        if (!canReadState()) return;
+        if (!refreshResume) {
+            if (now-lastSync<resumeIntervalUs) return;
+            if (!ui.hasTrack() && tracker.orderPending()) return;
+            syncJob.automatic=true;
+        }
+        syncJob.orderOnly=ui.mode==Mode::Music && !stream.paused;
+        syncJob.reading=true;
+        refreshResume=false;
+        lastSync=now;
+    }
+    syncStop=false;
+    syncJob.account=config;
+    syncJob.subsonic=tracker.subsonic;
+    if (!syncTask.start("KoelResume",transferProgress)) finishProgress();
+}
+
 void settings() {
     ui.hasVault = vault::stored(configFile);
     vault::wipe(ui.form.secret);
@@ -242,7 +381,9 @@ void settings() {
     ui.message.clear();
 }
 
-void stop(Destination next = {}) {
+void stop(Destination next) {
+    if (next.action==Action::None && ui.mode==Mode::Music && stream.ready)
+        tracker.observe(int(stream.samples/Stream::rate),stream.paused,true);
     autoPending=false;
     pending = std::move(next);
     ui.stopping = true;
@@ -256,11 +397,16 @@ void begin(Action action, Page page = {}, int index = 0) {
     if (ui.stopping || (ui.busy && action!=Action::Queued)) return;
     const bool playback=action==Action::Play || action==Action::Queued ||
                         action==Action::Seek || action==Action::Test;
+    if (action==Action::Refresh) refreshResume=true;
+    if (playback || signingIn(action)) {
+        autoPending=false;
+        refreshResume=false;
+        if (syncJob.reading) syncStop=true;
+    }
     if (ui.mode!=Mode::Idle && (playback || signingIn(action))) {
         stop({action,page,index});
         return;
     }
-    if (playback || signingIn(action)) autoPending=false;
     if (action!=Action::Queued && action!=Action::QueuePage && action!=Action::Seek)
         ui.searchFocus=ui.shuffleFocus=false;
     ui.message.clear();
@@ -311,22 +457,36 @@ void begin(Action action, Page page = {}, int index = 0) {
         const bool home=ui.page.view==View::Home;
         const auto &list=home ? ui.overview[ui.cursor] : ui.songs;
         if (index<0 || index>=int(list.size())) return;
+        if (!ui.queue.sameOrder(list)) tracker.changeOrder();
         ui.queue.assign(ui.page,list,ui.more);
         if (home) ui.queue.source.category=ui.cursor;
         else input::selectList(ui,index);
     }
-    if (action==Action::Play || action==Action::Queued) {
+    int start=0;
+    if (action==Action::Queued && index<0 && ui.resumeAt>=0) {
+        // Koel autorise une piste en cours hors de la file.
+        start=ui.resumeAt;
+        if (ui.queue.tracks.empty()) {
+            ui.queue.assign({View::Queue,{},"Koel"},{ui.playing});
+            tracker.changeOrder();
+        }
+    } else if (action==Action::Play || action==Action::Queued) {
         if (index<0 || index>=int(ui.queue.tracks.size())) return;
         ui.queue.index=index;
-        ui.playing=ui.queue.tracks[index];
+        const auto &track=ui.queue.tracks[index];
+        if (ui.resumeAt>=0 && track.id==ui.playing.id) start=ui.resumeAt;
+        ui.resumeAt=-1;
+        ui.playing=track;
         if (ui.playing.format=="m4a" || ui.playing.format=="mp4") {
             ui.message=tr("M4A non pris en charge. Choisis un autre titre.","M4A is unsupported. Choose another track.");
             return;
         }
     }
     const bool seek=action==Action::Seek;
-    const unsigned offset=seek ? unsigned(index)*Stream::rate : 0;
-    const bool cached=seek && stream.replay(offset);
+    const unsigned offset=unsigned(seek ? index : start)*Stream::rate;
+    // Un titre restauré peut être différent de celui qui est resté en cache.
+    const bool cached=seek && ui.resumeAt<0 && stream.replay(offset);
+    ui.resumeAt=-1;
     if (!cached) stream.reset(offset);
     stream.paused=seek && seekPaused;
     if (action!=Action::Test && !cached && !music.start("KoelStream",fetchMusic)) {
@@ -337,11 +497,19 @@ void begin(Action action, Page page = {}, int index = 0) {
     if (!audio.start("KoelAudio", listen)) {
         audio.error = tr("Impossible de lancer la lecture.","Could not start playback.");
         stream.stop = true;
+    } else if (ui.mode==Mode::Music) {
+        tracker.start(ui.playing);
     }
 }
 
 std::string notice;
 void enterAccount() {
+    // Une réponse tardive de l'ancien compte ne doit jamais valider le nouveau.
+    syncStop=true;
+    tracker={};
+    refreshResume=true;
+    pendingResume={};
+    ui.resumeAt=-1;
     vault::wipe(config.apiKey);
     vault::wipe(config.token);
     artStop=true;
@@ -408,6 +576,7 @@ void finishPage() {
             return;
         }
         if (action==Action::Shuffle) {
+            tracker.changeOrder();
             ui.queue.assign(current.page,std::move(incoming));
             ui.queue.shuffle(sceKernelGetProcessTimeLow());
             begin(Action::Root,{View::Queue,{},{}});
@@ -418,6 +587,7 @@ void finishPage() {
                         ui.queue.matches(ui.page) && ui.cursor==ui.queue.index;
             bool more=incoming.size()>pageSize;
             if (more) incoming.resize(pageSize);
+            tracker.changeOrder();
             ui.queue.assign(current.page,std::move(incoming),more);
             ui.queue.index=std::min(current.index,int(ui.queue.tracks.size())-1);
             if (follow) {
@@ -501,7 +671,8 @@ void finish() {
         ui.stopping=false;
         auto next=pending;
         pending={};
-        if (next.action!=Action::None) begin(next.action,next.page,next.index);
+        if (next.action==Action::Restore) restoreTrack();
+        else if (next.action!=Action::None) begin(next.action,next.page,next.index);
     } else if (!music.error.empty()) ui.message=music.error;
     else if (!audio.error.empty()) ui.message=audio.error;
     else if (mode==Mode::Test) ui.message=tr("Test terminé. Tu dois entendre trois notes.","Test complete. You should have heard three notes.");
@@ -633,13 +804,18 @@ void focusMenu(bool active) {
     ui.menu=sectionMenu();
 }
 
+void togglePause() {
+    if (syncJob.reading) syncStop=true;
+    stream.paused=!stream.paused;
+}
+
 void chooseSong(const Song &item,int index) {
     const bool queued=ui.page.view==View::Queue;
     Page source=ui.page;
     if (source.view==View::Home) source.category=ui.cursor;
     bool same=queued || (!ui.queue.shuffled && ui.queue.matches(source));
     if (ui.mode==Mode::Music && same && index==ui.queue.index && item.id==ui.playing.id)
-        stream.paused=!stream.paused;
+        togglePause();
     else begin(queued ? Action::Queued : Action::Play,{},index);
 }
 
@@ -687,18 +863,23 @@ void changeTrack(int step, bool automatic) {
     begin(Action::Queued,{},next);
 }
 
+void playPause() {
+    if (ui.mode==Mode::Music) togglePause();
+    else if (ui.resumeAt>=0) begin(Action::Queued,{},ui.queue.index);
+    else if (!ui.busy && !syncJob.reading && !refreshResume) begin(Action::Test);
+}
+
 void controls(unsigned keys) {
     if (ui.stopping || !keys) return;
     if (ui.busy || ui.mode==Mode::Test) {
         if (keys & SCE_CTRL_CIRCLE) {
             if (ui.busy) pageStop=true;
             else stop();
-        } else if ((keys & SCE_CTRL_SQUARE) && ui.mode==Mode::Music) stream.paused=!stream.paused;
+        } else if ((keys & SCE_CTRL_SQUARE) && ui.hasTrack() && !signingIn(current.action)) playPause();
         return;
     }
     if (keys & SCE_CTRL_SQUARE) {
-        if (ui.mode==Mode::Music) stream.paused=!stream.paused;
-        else begin(Action::Test);
+        playPause();
         return;
     }
     if (ui.settings) { formControls(keys); return; }
@@ -710,7 +891,7 @@ void controls(unsigned keys) {
         return;
     }
     const int step=keys & SCE_CTRL_RTRIGGER ? 1 : (keys & SCE_CTRL_LTRIGGER ? -1 : 0);
-    if (step && ui.mode==Mode::Music) { changeTrack(step); return; }
+    if (step && ui.hasTrack()) { changeTrack(step); return; }
     if (ui.sidebar) {
         if (keys & SCE_CTRL_RIGHT) { focusMenu(false); return; }
         if (keys & SCE_CTRL_UP) ui.menu=(ui.menu+menuCount-1)%menuCount;
@@ -794,8 +975,8 @@ void commitSeek() {
     int pos=ui.previewTime;
     ui.previewTime=-1;
     stickSeeking=false;
-    if (pos<0 || ui.mode!=Mode::Music || ui.stopping || ui.busy) return;
-    seekPaused=stream.paused;
+    if (pos<0 || !ui.hasTrack() || ui.stopping || ui.busy) return;
+    seekPaused=ui.resumeAt>=0 || stream.paused;
     begin(Action::Seek,{},pos);
 }
 
@@ -825,7 +1006,7 @@ void gesture(input::Event e) {
     }
     if (e.kind==Kind::Cancel) { ui.previewTime=-1; stickSeeking=false; return; }
     if (e.kind==Kind::Seek || e.kind==Kind::Commit) {
-        if (ui.mode!=Mode::Music || stickSeeking) return;
+        if (!ui.hasTrack() || stickSeeking) return;
         ui.previewTime=input::seekSecond(x,ui.playing.seconds);
         if (e.kind==Kind::Commit) commitSeek();
         return;
@@ -861,12 +1042,12 @@ void gesture(input::Event e) {
         return;
     }
     if (y>=458) {
-        if (x>=394 && x<566 && (ui.mode==Mode::Music || ui.page.playable() ||
+        if (x>=394 && x<566 && (ui.hasTrack() || ui.page.playable() ||
             (home && categories[ui.cursor].content==Content::Songs))) {
             focusMenu(false);
             if (x<452) controls(SCE_CTRL_LTRIGGER);
             else if (x>508) controls(SCE_CTRL_RTRIGGER);
-            else if (ui.mode==Mode::Music) stream.paused=!stream.paused;
+            else if (ui.hasTrack()) playPause();
             else controls(SCE_CTRL_CROSS);
         }
         return;
@@ -932,7 +1113,7 @@ struct TouchPanel {
         bool home=ui.page.view==View::Home;
         gesture(finger.update(data.reportNum,std::clamp(x,0,959),std::clamp(y,0,543),
                               !ui.settings && home,
-                              !ui.settings && ui.mode==Mode::Music && ui.playing.seconds>0,
+                              !ui.settings && ui.hasTrack() && ui.playing.seconds>0,
                               home ? ui.homeScroll : ui.listScroll,ui.settings ? 0 : int(ui.rows().size()),
                               !ui.settings && ui.page.paginated()));
     }
@@ -953,7 +1134,7 @@ void rightStick(input::Move move) {
     using input::Move;
     static auto previous=Move::None;
     static int held=0;
-    if (ui.mode!=Mode::Music || ui.busy || ui.settings || ui.stopping || ui.playing.seconds<=0) {
+    if (!ui.hasTrack() || ui.busy || ui.settings || ui.stopping || ui.playing.seconds<=0) {
         previous=Move::None;
         return;
     }
@@ -966,7 +1147,7 @@ void rightStick(input::Move move) {
     if (move!=previous || !stickSeeking) held=0;
     previous=move;
     if (held++%12) return;
-    int pos=stickSeeking ? ui.previewTime : int(stream.samples/Stream::rate);
+    int pos=stickSeeking ? ui.previewTime : ui.resumeAt>=0 ? ui.resumeAt : int(stream.samples/Stream::rate);
     stickSeeking=true;
     ui.previewTime=std::clamp(pos+(move==Move::Right ? 5 : -5),0,ui.playing.seconds-1);
 }
@@ -1025,9 +1206,10 @@ int main() {
                 panel.poll();
             }
         }
-        ui.seeking=stream.seeking;
-        ui.samples=stream.samples;
-        ui.paused=stream.paused;
+        syncProgress();
+        ui.seeking=ui.mode==Mode::Music && stream.seeking;
+        ui.samples=ui.resumeAt>=0 ? unsigned(ui.resumeAt)*Stream::rate : stream.samples.load();
+        ui.paused=ui.resumeAt>=0 || stream.paused;
         if ((ui.busy || (ui.mode==Mode::Music && !ui.paused)) && ++frame%120==0)
             sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
         drawScreen(ui);

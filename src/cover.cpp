@@ -1,5 +1,7 @@
 #include "cover.hpp"
 #include <algorithm>
+#include <avif/avif.h>
+#include <memory>
 #include <cmath>
 #include <cstring>
 #include <png.h>
@@ -43,6 +45,34 @@ bool png(const Pixels &src,Pixels &pixels,int &w,int &h) {
     png_image_free(&im);
     return ok;
 }
+bool avif(const Pixels &src,Pixels &pixels,int &w,int &h) {
+    // Une seule image à la fois sur la tâche des pochettes. Vérifier les
+    // dimensions du conteneur avant toute allocation des plans de pixels.
+    std::unique_ptr<avifDecoder,decltype(&avifDecoderDestroy)> dec(avifDecoderCreate(),avifDecoderDestroy);
+    if (!dec) return false;
+    dec->maxThreads=1;
+    dec->imageDimensionLimit=2048;
+    dec->imageSizeLimit=2048*2048;
+    dec->ignoreExif=AVIF_TRUE;
+    dec->ignoreXMP=AVIF_TRUE;
+    if (avifDecoderSetIOMemory(dec.get(),src.data(),src.size())!=AVIF_RESULT_OK ||
+        avifDecoderParse(dec.get())!=AVIF_RESULT_OK ||
+        avifDecoderNextImage(dec.get())!=AVIF_RESULT_OK) return false;
+    auto image=dec->image;
+    if (!image || !image->width || !image->height || image->width>2048 || image->height>2048)
+        return false;
+    w=image->width;
+    h=image->height;
+    avifRGBImage rgb;
+    avifRGBImageSetDefaults(&rgb,image);
+    rgb.format=AVIF_RGB_FORMAT_RGBA;
+    rgb.depth=8;
+    rgb.rowBytes=w*4;
+    pixels.resize(rgb.rowBytes*h);
+    rgb.pixels=pixels.data();
+    return avifImageYUVToRGB(image,&rgb)==AVIF_RESULT_OK;
+}
+
 bool webp(const Pixels &src,Pixels &pixels,int &w,int &h) {
     WebPDecoderConfig config{};
     if (!WebPInitDecoderConfig(&config) || !WebPGetInfo(src.data(),src.size(),&w,&h) ||
@@ -76,6 +106,7 @@ bool decode(const Pixels &src,Pixels &thumb) {
     if (src[0]==0xff && src[1]==0xd8) ok=jpeg(src,pixels,w,h);
     else if (!png_sig_cmp(src.data(),0,8)) ok=png(src,pixels,w,h);
     else if (!std::memcmp(src.data()+8,"WEBP",4)) ok=webp(src,pixels,w,h);
+    else if (!std::memcmp(src.data()+4,"ftyp",4)) ok=avif(src,pixels,w,h);
     if (!ok) return false;
     const int side=std::min(w,h);
     thumb.resize(size*size*4);

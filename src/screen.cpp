@@ -355,7 +355,7 @@ void home(const Screen &s) {
             const auto &item=list[j];
             bool chosen=focused && s.columns[r]==j;
             bool playing=categories[r].content==Content::Songs &&
-                         s.mode==Mode::Music && item.id==s.playing.id;
+                         s.hasTrack() && item.id==s.playing.id;
             if (chosen) {
                 box(x-61,y+29,122,122,18,pink);
                 box(x-58,y+32,116,116,15,ink);
@@ -389,11 +389,13 @@ void libraryRows(const Screen &s) {
         int y = input::firstRow + i*input::rowHeight - s.listScroll;
         bool selected = i==s.cursor && !s.sidebar && !s.searchFocus && !s.shuffleFocus;
         bool byIndex=s.page.view==View::Queue || (!s.queue.shuffled && s.queue.matches(s.page));
-        bool playing = playable && s.mode==Mode::Music && song.id==s.playing.id &&
+        bool playing = playable && s.hasTrack() && song.id==s.playing.id &&
                        (!byIndex || s.queue.index==i);
         if (selected) box(218,y,716,44,9,active);
         else if (i>top && (s.sidebar || s.cursor!=i-1)) rect(226,y-1,695,1,shade);
-        tile(229,y+5,song,34,playing && !s.paused);
+        if (auto t=lookup(song.cover))
+            vita2d_draw_texture_scale(t,229,y+5,34.f/cover::size,34.f/cover::size);
+        else tile(229,y+5,song,34,playing && !s.paused);
         int width = playable ? 338 : 455;
         text(277,y+(song.artist.empty()?28:19),song.displayTitle(),17,playing ? pink : paper,width,true);
         text(277,y+36,song.artist,14,grey,width);
@@ -433,9 +435,10 @@ void library(const Screen &s) {
             line(x+7,y+5*d+3,x+10,y+5*d,fg);
         }
         center(left+98,y+6,tr("Aléatoire","Shuffle"),17,fg,113,true);
-    } else if (s.page.view==View::Queue && count && s.mode==Mode::Music) {
+    } else if (s.page.view==View::Queue && count && s.hasTrack()) {
         std::string label=s.paused ? tr("En pause","Paused") : tr("En lecture","Playing");
-        text(410,210,label+"   ·   "+std::to_string(s.queue.index+1),15,pink,200,true);
+        if (s.queue.index>=0) label+="   ·   "+std::to_string(s.queue.index+1);
+        text(410,210,label,15,pink,200,true);
     }
     if (s.page.paginated()) {
         bool back = s.page.offset > 0;
@@ -551,7 +554,7 @@ void bottom(const Screen &s) {
         text(747,507,s.hasVault ? tr("Actualiser / Reconnecter","Refresh / Reconnect") : tr("Actualiser","Refresh"),16,paper,207,true);
         return;
     }
-    bool playing = s.mode == Mode::Music;
+    bool playing = s.hasTrack();
     const Song *song = playing ? &s.playing :
                        s.page.playable() && s.cursor>=0 && s.cursor<int(s.rows().size()) ?
                        &s.rows()[s.cursor] : nullptr;
@@ -589,8 +592,10 @@ void bottom(const Screen &s) {
         rect(input::seekLeft,498,length,6,accent);
         dot(input::seekLeft+length,501,dragging ? 9 : 6,accent);
     }
-    if (playing && !dragging && (s.seeking || s.paused))
-        center(756,529,s.seeking ? tr("Repositionnement…","Seeking…") : tr("En pause","Paused"),13,lilac,252,true);
+    if (playing && !dragging && (s.seeking || s.paused)) {
+        auto label=s.seeking ? tr("Repositionnement…","Seeking…") : tr("En pause","Paused");
+        center(756,529,label,13,lilac,318,true);
+    }
 }
 } // namespace
 
