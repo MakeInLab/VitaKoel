@@ -1,0 +1,8 @@
+/build/
+config.json
+config.json.*
+config.vkc*
+*.pem
+*.key
+*.vpk
+/README.private.md

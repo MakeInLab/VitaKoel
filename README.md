@@ -1,0 +1,103 @@
+# VitaKoel
+
+[English](README.en.md) · **v0.9.1** · PS Vita · Français et anglais
+
+VitaKoel est un client homebrew indépendant qui permet d’écouter sur PS Vita la musique d’un serveur [Koel](https://github.com/koel/koel) auto-hébergé. Parcourez les albums au toucher, retrouvez un titre avec le clavier de la console et lancez la lecture en Wi-Fi.
+
+> [!IMPORTANT]
+> **Ce projet est vibecodé.** Une grande partie du code a été produite avec l’aide d’une IA à partir de demandes en langage naturel. Des erreurs peuvent subsister, notamment sur console. Cette version est expérimentale. La version 0.9.1 a été compilée avec VitaSDK et testée sur PC et PS Vita
+
+![Accueil de VitaKoel avec les écoutes récentes et les derniers albums](docs/accueil.png)
+
+*Simulation PC en 960 × 544 avec des données fictives. Les vinyles remplacent les pochettes absentes.*
+
+## Installation et première écoute
+
+Prévoyez une PS Vita capable d’exécuter des homebrews, VitaShell, une connexion Wi-Fi et un serveur Koel accessible en HTTPS avec un certificat reconnu. Vérifiez que le profil Koel propose [Subsonic](https://docs.koel.dev/usage/subsonic).
+
+1. Transférez le VPK sur la console. Si vous partez des sources, suivez la section [Compilation](#compilation).
+2. Fermez toute instance de VitaKoel depuis le LiveArea. Ouvrez le VPK dans VitaShell pour l’installer. La version 0.9.1 conserve l’identifiant `VKEL00001` et réutilise la connexion enregistrée par la 0.9. La révision interne du paquet Vita est `00.10`.
+3. Dans **Paramètres**, saisissez l’adresse finale de Koel, par exemple `https://musique.example.org/koel`. Omettez `/api`, `/rest` et tout ce qui suit un `#`.
+4. Sélectionnez **E-mail et mot de passe**, puis **Se connecter**. Saisissez le code de double authentification si Koel le demande. Le mode **Clé Subsonic** donne accès aux listes et à la lecture. L’accueil personnalisé nécessite une session Koel ouverte par e-mail.
+5. Ouvrez **Bibliothèque**, choisissez un MP3 et appuyez sur **Croix**. Pour vérifier la sortie audio sans serveur, appuyez sur **Carré** quand le lecteur est à l’arrêt. Trois notes doivent retentir.
+
+Le réglage **Langue** prend effet immédiatement. **Système** suit la langue de la console au lancement, avec l’anglais par défaut pour les langues non prises en charge. **Français** et **English** permettent de choisir une langue fixe. Le réglage est conservé même sans compte mémorisé.
+
+<details>
+<summary>Voir les paramètres</summary>
+
+![Paramètres de langue et de connexion](docs/parametres.png)
+
+</details>
+
+## Navigation et lecture
+
+L’accueil reprend huit rubriques de Koel, dont les écoutes récentes, les recommandations et les nouveautés. Touchez le titre d’une rubrique pour ouvrir sa liste. Les résultats dépendent de l’historique disponible sur le serveur.
+
+| Commande | Fonction |
+| --- | --- |
+| Croix directionnelle ou stick gauche | Naviguer. À gauche, ouvrir **Explorer** depuis le bord du contenu. À droite dans le menu, retrouver la page ouverte. |
+| Croix | Ouvrir la rubrique surlignée, valider ou lire le morceau choisi. |
+| Écran avant | Toucher un élément, faire glisser la liste ou déplacer le curseur vertical à droite. |
+| Balayage horizontal | Parcourir une rangée de l’accueil ou changer de page dans une liste paginée. |
+| **Rechercher** en haut de l’écran | Ouvrir le clavier. La commande est aussi accessible en remontant depuis la première ligne. |
+| Carré | Mettre en pause ou reprendre, même après avoir changé de page. |
+| L / R | Passer à la piste précédente ou suivante pendant la lecture. |
+| Barre de lecture ou stick droit horizontal | Choisir une position au toucher ou par pas de cinq secondes. Relâcher pour valider. |
+| Rond | Revenir, annuler un chargement ou arrêter la lecture depuis une page principale. |
+| Triangle | Actualiser, modifier la recherche ou réessayer la connexion enregistrée dans Paramètres. |
+| PS | Revenir au LiveArea pour fermer l’application. |
+
+Le curseur s’affiche dès qu’une liste dépasse cinq lignes. Dans **Bibliothèque**, **Albums** et les résultats de recherche, il représente la page chargée, qui contient jusqu’à 50 entrées. Les flèches près du numéro de page donnent accès aux autres pages.
+
+## Du serveur aux écouteurs
+
+- [Le client réseau](src/koel.cpp) utilise libcurl avec Mbed TLS. L’API native de Koel fournit la connexion et l’accueil. Les requêtes Subsonic servent à parcourir la collection et à recevoir le flux original avec `format=raw`.
+- [Le lecteur](src/player.cpp) conserve jusqu’à 12 Mio de données compressées dans un tampon circulaire en mémoire. Le réseau et le décodage fonctionnent sur des tâches distinctes. Les pages et les pochettes ont leurs propres requêtes.
+- FFmpeg utilise `libavformat` pour identifier le flux et `libavcodec` pour le décoder. `libswresample` produit du PCM stéréo 16 bits à 48 kHz. La Vita envoie à `sceAudioOutOutput` des blocs de 1 024 échantillons par canal, soit environ 21 ms d’audio par bloc.
+- Lorsque Koel fournit la durée, on peut avancer ou reculer, y compris en pause. Si le morceau entier est déjà en mémoire, le lecteur réutilise le tampon. Sinon, il redemande le flux et le parcourt jusqu’à la position choisie. Le délai dépend du Wi-Fi et de la taille du fichier.
+
+Les tests PC couvrent **MP3, FLAC, WAV, Ogg Vorbis et AAC brut**. Les conteneurs M4A et MP4 ainsi que les redirections vers un stockage externe ne sont pas pris en charge. La lecture s’arrête à la fin de chaque piste. VitaKoel ne transmet pas les écoutes au serveur dans cette version.
+
+## Données locales
+
+Avec **Mémoriser** activé, [le module de sauvegarde](src/vault.cpp) chiffre ensemble l’adresse du serveur, la clé Subsonic et le jeton de session en AES-256-GCM dans `ux0:data/VitaKoel/config.json`. Le mot de passe et le code de vérification ne sont pas enregistrés. La préférence de langue est séparée dans `language.txt`.
+
+La sauvegarde dépend de la console et de l’installation. Une personne ayant accès à la Vita déjà connectée peut utiliser le compte. Désactiver **Mémoriser** pour une connexion laisse la sauvegarde précédente en place. Ne partagez jamais les fichiers de configuration, clés ou jetons dans un rapport de bug.
+
+## Compilation
+
+Depuis la racine du projet, avec PowerShell et Docker Desktop en mode conteneurs Linux, lancez la commande suivante.
+
+```powershell
+.\build.ps1
+```
+
+[Le script](build.ps1) utilise l’image `vitasdk/vitasdk:2026.08` et met en cache le paquet `curl-mbedtls`. Un accès réseau est nécessaire pour les téléchargements initiaux. [CMake](CMakeLists.txt) vérifie le paquet puis produit `build/VitaKoel.vpk` dans un conteneur hors ligne.
+
+### Tests sur PC
+
+Sur Ubuntu 24.04, installez les dépendances puis lancez les tests depuis la racine du projet.
+
+```sh
+sudo apt install build-essential cmake curl bzip2 xz-utils python3 openssl ca-certificates \
+  zlib1g-dev libzstd-dev ffmpeg libjsoncpp-dev libavformat-dev libswresample-dev \
+  libturbojpeg0-dev libpng-dev libwebp-dev
+export VK_TLS_PREFIX="$PWD/build/linux-tls"
+sh tests/prepare-linux.sh
+sh tests/run.sh
+```
+
+Les [tests](tests/check.cpp) utilisent des [serveurs HTTPS locaux fictifs](tests/mock.py), des images et des pistes générées temporairement. Aucun compte Koel réel n’est requis. Pour signaler un problème, précisez la version de VitaKoel, la version de Koel, le format audio, les gestes effectués et le message affiché, en masquant les informations privées.
+
+Pour rejouer les tests de pagination avec AddressSanitizer et UndefinedBehaviorSanitizer, utilisez `VK_SANITIZE=1 sh tests/run.sh`. Le serveur local simule une bibliothèque de 213 titres, dont une dernière page de 13 titres.
+
+## Crédits
+
+Interface inspirée de [Koel Desktop](https://github.com/MakeInLab/Koel-Desktop-2.0). Développement avec [VitaSDK](https://vitasdk.org/), vita2d et [FFmpeg](https://ffmpeg.org/). Les polices Lato sont fournies avec leur [licence OFL](assets/OFL.txt). VitaKoel est un projet communautaire indépendant de Sony et de Koel.
+
+## Licence
+
+Le code original de VitaKoel est distribué sous [licence MIT](LICENSE).
+
+Les bibliothèques, polices, illustrations et autres ressources tierces conservent leurs licences respectives. Par exemple, les polices Lato restent sous [SIL Open Font License](assets/OFL.txt). En cas de redistribution du VPK, consultez également les conditions propres aux composants inclus.
