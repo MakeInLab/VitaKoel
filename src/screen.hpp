@@ -5,6 +5,8 @@
 enum class Mode { Idle, Music, Test };
 enum class Input { Server, Email, Secret, Code, Search };
 
+inline constexpr int resultCards=3;
+
 struct Screen {
     std::vector<Song> songs;
     PlayQueue queue;
@@ -14,6 +16,12 @@ struct Screen {
     bool shuffleFocus = false;
     int albumsLoaded = -1;
     Overview overview;
+    SearchResults results;
+    int resultColumn=0;
+    const Song *resultSong() const {
+        return page.view==View::Results && cursor==0 && resultColumn<resultCards &&
+               resultColumn<int(results[0].items.size()) ? &results[0].items[resultColumn] : nullptr;
+    }
     bool homeReady = false;
     bool searchFocus = false;
     int homeScroll = 0, listScroll = 0;

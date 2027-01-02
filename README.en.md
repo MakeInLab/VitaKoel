@@ -1,11 +1,11 @@
 # VitaKoel
 
-[Français](README.md) · **v1.0** · PS Vita
+[Français](README.md) · **v1.0.1** · [![PS Vita](https://img.shields.io/badge/PS%20Vita-003791?style=flat&logo=PlayStation)](https://www.rinnegatamante.eu/vitadb/#/info/2264)
 
 VitaKoel is an independent homebrew client for streaming music from a self-hosted [Koel](https://github.com/koel/koel) server to a PS Vita. Browse titles by touch, find a song with the Vita keyboard and play it over Wi-Fi.
 
 > [!IMPORTANT]
-> **This project is vibe-coded.** Much of the code was generated with AI from natural language requests. Bugs may remain, especially on the console. Version 1.0 is experimental. It has been built with VitaSDK and tested on a PC and a PS Vita.
+> **This project is vibe-coded.** Much of the code was generated with AI from natural language requests. Bugs may remain, especially on the console. Version 1.0.1 is experimental. It has been built with VitaSDK and tested on a PC and a PS Vita.
 
 ![VitaKoel home screen showing recent plays and new albums](docs/home.png)
 
@@ -15,8 +15,8 @@ VitaKoel is an independent homebrew client for streaming music from a self-hoste
 
 You need a PS Vita that can run homebrew, VitaShell, Wi-Fi and a Koel server reachable over HTTPS with a trusted certificate. Check that [Subsonic](https://docs.koel.dev/usage/subsonic) is available in your Koel profile.
 
-1. Copy the VPK from the [Releases](https://github.com/MakeInLab/VitaKoel/releases) page to the Vita. To build it from source, see [Building](#building).
-2. Open the VPK in VitaShell to install it. Version 1.0 keeps the app ID `VKEL00001` and reuses accounts saved since version 0.9.1. The internal Vita package revision is `01.00`.
+1. Copy the VPK from the [Releases](https://github.com/MakeInLab/VitaKoel/releases) page to the Vita. Or install it with [VitaDB](https://www.rinnegatamante.eu/vitadb/#/info/2264) To build it from source, see [Building](#building).
+2. Open the VPK in VitaShell to install it. Version 1.0.1 keeps the app ID `VKEL00001` and reuses accounts saved since version 0.9.1. The internal Vita package revision is `01.01`.
 3. In **Settings**, enter the final Koel address, such as `https://music.example.org/koel`. Leave out `/api`, `/rest` and any fragment starting with `#`.
 4. Choose **Email and password**, then **Sign in**. Enter your two-factor code if prompted. **Subsonic key** mode supports browsing and playback. The personalized home screen requires a Koel session created by signing in with email.
 5. Open **Library**, select a title and press **Cross**. To check audio output without a server, press **Square** while the player is idle. You should hear three notes.
@@ -48,16 +48,36 @@ Home shows eight sections from Koel, including recent plays, recommendations and
 | Triangle | Refresh the page, edit the search query or retry a saved login in Settings. |
 | PS | Return to LiveArea to close the application. |
 
-The scrollbar appears when a list has more than five rows. In **Library**, **Albums** and search results it represents the current page of up to 50 entries. Use the arrows beside the page number to change pages.
+The scrollbar appears when a list has more than five rows. In **Library**, **Albums** and full search lists it represents the current page of up to 50 entries. Use the arrows beside the page number to change pages.
 
-VitaKoel displays album and track covers and artist images in **AVIF, JPEG, PNG and WebP**. Visible artwork loads one image at a time. Files are limited to 2 MiB each, with a maximum resolution of 2,048 × 2,048 pixels for AVIF.
+VitaKoel displays albums, tracks covers and artist images in **AVIF, JPEG, PNG and WebP**. Visible artwork loads one image at a time. Files are limited to 2 MiB each, with a maximum resolution of 2,048 × 2,048 pixels for AVIF.
 
-On an album page, the cover art blends into the banner. The vinyl record stays visible while the image loads and if the cover is missing or unreadable.
+Album covers and artist portraits blend into the right side of the banner. The vinyl record stays visible while the image loads or if it is missing or unreadable.
 
 <details>
 <summary>Preview an album banner</summary>
 
 ![Album page for the fictional album Reflets with its cover on the right](docs/album-en.png)
+
+</details>
+
+<details>
+<summary>Preview an artist banner</summary>
+
+![Portrait of the fictional band Studio Minuit in the banner above its albums](docs/artist.png)
+
+</details>
+
+### Search
+
+Enter a name or title in **Search**. The **Songs**, **Artists** and **Albums** sections each show up to three results. Select a song to play it, an artist to browse their albums or an album to see its tracks.
+
+If a section has more results, tap **See all** or swipe left on the row. With the D-pad, move right past the third result and press **Cross**. **Circle** returns to the overview with your selection preserved. Press **Triangle** to edit the search.
+
+<details>
+<summary>Preview search results</summary>
+
+![Search for Minuit showing matching songs, artists and albums](docs/search.png)
 
 </details>
 
@@ -80,7 +100,7 @@ Select a song or use **Shuffle**. Once playback starts, the new queue replaces t
 
 </details>
 
-If the current song has been removed from the web queue, it can still play. The Vita then continues with the first track in the queue. When two devices play at once, the last position received by the server wins. The native [Koel Desktop](https://github.com/MakeInLab/Koel-Desktop-2.0) client keeps its own queue.
+If the current song has been removed from the web queue, it can still play. The Vita then continues with the first track in the queue. When two devices play at once, the last position received by the server wins.
 
 With email sign-in, VitaKoel sends a new order to Koel’s native API when the list changes. Playback position updates are separate. With a key alone, VitaKoel uses the Subsonic methods `getPlayQueue`, `getSong` for tracks outside the queue, and `savePlayQueue`. In this mode, every position update includes the queue. VitaKoel skips uploads for queues larger than 990 entries to avoid truncating them. Sync errors stay silent, so a connection problem may leave the saved position out of date.
 
@@ -92,7 +112,7 @@ On a **playlist**, **album** or **artist** page, tap **Shuffle**, or press **Up*
 
 ![Play queue after shuffling a playlist](docs/queue.png)
 
-The [play queue](src/queue.hpp) stays in memory for the session. In the library and search results, the synced queue covers the current page of up to 50 songs. The Vita loads and syncs the next page when playback reaches it. Network or decoding errors stop playback.
+The [play queue](src/queue.hpp) stays in memory for the session. In the library and search results, the synced queue contains up to 50 songs from the current page, even when you start playback from the search overview. The Vita loads and syncs the next page when playback reaches it. Network or decoding errors stop playback.
 
 ## From server to headphones
 
@@ -138,7 +158,7 @@ To run the paging tests with AddressSanitizer and UndefinedBehaviorSanitizer, us
 
 ## Credits
 
-The interface draws inspiration from [Koel Desktop by MakeInLab](https://github.com/MakeInLab/Koel-Desktop-2.0). Built with [VitaSDK](https://vitasdk.org/), vita2d and [FFmpeg](https://ffmpeg.org/). Lato fonts are bundled with the [OFL license](assets/OFL.txt). VitaKoel is a community project independent of Sony, Koel and MakeInLab.
+The interface draws inspiration from [Koel Desktop](https://github.com/MakeInLab/Koel-Desktop-2.0). Built with [VitaSDK](https://vitasdk.org/), vita2d and [FFmpeg](https://ffmpeg.org/). Lato fonts are bundled with the [OFL license](assets/OFL.txt). VitaKoel is a community project independent of Sony, Koel and MakeInLab.
 
 ## License
 

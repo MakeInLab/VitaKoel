@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "VitaSDK")
-project(VitaKoel VERSION 1.0 LANGUAGES C CXX)
+project(VitaKoel VERSION 1.0.1 LANGUAGES C CXX)
 include("${VITASDK}/share/vita.cmake")
 
 # Garder le couple en-têtes / bibliothèque du paquet officiel curl-mbedtls.
@@ -57,8 +57,8 @@ if(NOT status EQUAL 0)
   message(FATAL_ERROR "Échec de la création des ressources LiveArea")
 endif()
 # APP_VER utilise deux groupes de chiffres. La révision du paquet augmente
-# aussi pour un correctif. 00.09 = v0.9, 00.10 = v0.9.1, 00.11 = v0.9.2, 00.12 = v0.9.3, 01.00 = v1.0.
-set(LIVEAREA_REV 100)
+# aussi pour un correctif. 00.09 = v0.9, 00.10 = v0.9.1, 00.11 = v0.9.2, 00.12 = v0.9.3, 01.00 = v1.0, 01.01 = v1.0.1.
+set(LIVEAREA_REV 101)
 configure_file(assets/template.xml "${CMAKE_CURRENT_BINARY_DIR}/template.xml" @ONLY)
 vita_create_self(VitaKoel.self VitaKoel)
 math(EXPR SFO_MAJOR "${LIVEAREA_REV} / 100")

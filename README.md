@@ -1,11 +1,11 @@
 # VitaKoel
 
-[English](README.en.md) · **v1.0** · PS Vita
+[English](README.en.md) · **v1.0.1** · [![PS Vita](https://img.shields.io/badge/PS%20Vita-003791?style=flat&logo=PlayStation)](https://www.rinnegatamante.eu/vitadb/#/info/2264)
 
 VitaKoel est un client homebrew indépendant qui permet d’écouter sur PS Vita la musique d’un serveur [Koel](https://github.com/koel/koel) auto-hébergé. Parcourez les titres au toucher, retrouvez un titre avec le clavier de la console et lancez la lecture en Wi-Fi.
 
 > [!IMPORTANT]
-> **Ce projet est vibecodé.** Une grande partie du code a été produite avec l’aide d’une IA à partir de demandes en langage naturel. Des erreurs peuvent subsister, notamment sur console. Cette version est expérimentale. La version 1.0 a été compilée avec VitaSDK et a été testée sur PC et PS Vita.
+> **Ce projet est vibecodé.** Une grande partie du code a été produite avec l’aide d’une IA à partir de demandes en langage naturel. Des erreurs peuvent subsister, notamment sur console. Cette version est expérimentale. La version 1.0.1 a été compilée avec VitaSDK et a été testée sur PC et PS Vita.
 
 ![Accueil de VitaKoel avec les écoutes récentes et les derniers albums](docs/accueil.png)
 
@@ -15,8 +15,8 @@ VitaKoel est un client homebrew indépendant qui permet d’écouter sur PS Vita
 
 Prévoyez une PS Vita capable d’exécuter des homebrews, VitaShell, une connexion Wi-Fi et un serveur Koel accessible en HTTPS avec un certificat reconnu. Vérifiez que le profil Koel propose [Subsonic](https://docs.koel.dev/usage/subsonic).
 
-1. Transférez le VPK disponible sur la page [Releases](https://github.com/MakeInLab/VitaKoel/releases), sur la console. Si vous voulez build le VPK, suivez la section [Compilation](#compilation).
-2. Ouvrez le VPK dans VitaShell pour l’installer. La version 1.0 conserve l’identifiant `VKEL00001` et réutilise la connexion enregistrée depuis la version 0.9.1. La révision interne du paquet Vita est `01.00`.
+1. Transférez le VPK disponible sur la page [Releases](https://github.com/MakeInLab/VitaKoel/releases), sur la console. Ou bien téléchargez le sur [VitaDB](https://www.rinnegatamante.eu/vitadb/#/info/2264). Si vous voulez build le VPK, suivez la section [Compilation](#compilation).
+2. Ouvrez le VPK dans VitaShell pour l’installer. La version 1.0.1 conserve l’identifiant `VKEL00001` et réutilise la connexion enregistrée depuis la version 0.9.1. La révision interne du paquet Vita est `01.01`.
 3. Dans **Paramètres**, saisissez l’adresse finale de Koel, par exemple `https://musique.example.org/koel`. Omettez `/api`, `/rest` et tout ce qui suit un `#`.
 4. Sélectionnez **E-mail et mot de passe**, puis **Se connecter**. Saisissez le code de double authentification si Koel le demande. Le mode **Clé Subsonic** donne accès aux listes et à la lecture. L’accueil personnalisé nécessite une session Koel avec les identifiants.
 5. Choisissez un titre et appuyez sur **Croix**. Pour vérifier la sortie audio sans serveur, appuyez sur **Carré** quand le lecteur est à l’arrêt. Trois notes doivent retentir.
@@ -48,16 +48,36 @@ L’accueil reprend huit rubriques de Koel, dont les écoutes récentes, les rec
 | Triangle | Actualiser, modifier la recherche ou réessayer la connexion enregistrée dans Paramètres. |
 | PS | Revenir au LiveArea pour fermer l’application. |
 
-Le curseur s’affiche dès qu’une liste dépasse cinq lignes. Dans **Bibliothèque**, **Albums** et les résultats de recherche, il représente la page chargée, qui contient jusqu’à 50 entrées. Les flèches près du numéro de page donnent accès aux autres pages.
+Le curseur s’affiche dès qu’une liste dépasse cinq lignes. Dans **Bibliothèque**, **Albums** et les listes complètes de recherche, il représente la page chargée, qui contient jusqu’à 50 entrées. Les flèches près du numéro de page donnent accès aux autres pages.
 
-VitaKoel affiche les pochettes des albums et des titres ainsi que les images des artistes en **AVIF, JPEG, PNG et WebP**. Le lecteur charge les images visibles une par une. La limite est de 2 Mio par fichier et de 2 048 × 2 048 pixels pour l’AVIF.
+VitaKoel affiche les pochettes des albums, des titres ainsi que les images des artistes en **AVIF, JPEG, PNG et WebP**. Le lecteur charge les images visibles une par une. La limite est de 2 Mio par fichier et de 2 048 × 2 048 pixels pour l’AVIF.
 
-Sur la page d’un album, la pochette se fond dans la bannière. Le vinyle reste visible pendant le chargement et si la pochette est absente ou illisible.
+La pochette d’un album ou le portrait d’un artiste se fond dans la partie droite de la bannière. Le vinyle reste visible pendant le chargement et si l’image est absente ou illisible.
 
 <details>
 <summary>Voir un exemple de bannière d’album</summary>
 
 ![Page de l’album fictif Reflets avec sa pochette à droite](docs/album.png)
+
+</details>
+
+<details>
+<summary>Voir un exemple de bannière d’artiste</summary>
+
+![Portrait du groupe fictif Studio Minuit dans la bannière au-dessus de ses albums](docs/artiste.png)
+
+</details>
+
+### Rechercher
+
+Saisissez un nom ou un titre dans **Rechercher**. Les trois rubriques **Morceaux**, **Artistes** et **Albums** affichent chacune jusqu’à trois résultats. Sélectionnez un morceau pour le lire, un artiste pour parcourir ses albums ou un album pour voir ses titres.
+
+Si une rubrique contient davantage de résultats, touchez **Tout voir** ou balayez la rangée vers la gauche. Avec les boutons, allez à droite après le troisième résultat et validez avec **Croix**. **Rond** revient à l’aperçu en conservant la sélection. **Triangle** permet de modifier la recherche.
+
+<details>
+<summary>Voir les résultats d’une recherche</summary>
+
+![Recherche de Minuit avec les morceaux, les artistes et les albums correspondants](docs/recherche.png)
 
 </details>
 
@@ -80,7 +100,7 @@ Lancez un titre ou utilisez **Aléatoire**. Dès que la lecture démarre, la nou
 
 </details>
 
-Si le titre en cours a été retiré de la file Web, il reste jouable. La lecture enchaîne ensuite sur la première piste de la file. En cas de lectures simultanées, le serveur conserve la dernière position reçue. Le client natif [Koel Desktop](https://github.com/MakeInLab/Koel-Desktop-2.0) conserve sa propre file locale.
+Si le titre en cours a été retiré de la file Web, il reste jouable. La lecture enchaîne ensuite sur la première piste de la file. En cas de lectures simultanées, le serveur conserve la dernière position reçue.
 
 Avec une connexion par e-mail, VitaKoel envoie la liste à l’API native de Koel quand son ordre change. Les mises à jour de position sont indépendantes. Avec une clé seule, la reprise utilise les méthodes Subsonic `getPlayQueue`, `getSong` si le titre est hors de la file, et `savePlayQueue`. Dans ce mode, chaque envoi de position inclut la liste. VitaKoel suspend l’envoi au-delà de 990 entrées pour éviter de tronquer la file. En cas de problème réseau, la synchronisation reste silencieuse et la position peut être décalée.
 
@@ -92,7 +112,7 @@ Dans une **playlist**, un **album** ou la fiche d’un **artiste**, touchez **Al
 
 ![File de lecture après le mélange d’une playlist](docs/file.png)
 
-La [file de lecture](src/queue.hpp) reste en mémoire pendant la session. Pour la bibliothèque et les résultats de recherche, la file synchronisée correspond à la page en cours, soit 50 titres au maximum. La Vita charge et synchronise la page suivante quand la lecture y arrive. Une erreur de réseau ou de décodage interrompt l’enchaînement.
+La [file de lecture](src/queue.hpp) reste en mémoire pendant la session. Dans la bibliothèque ou lors d’une recherche, la file synchronisée contient les morceaux de la page en cours, soit 50 titres au maximum, même si vous lancez la lecture depuis l’aperçu des résultats. La Vita charge et synchronise la page suivante quand la lecture y arrive. Une erreur de réseau ou de décodage interrompt l’enchaînement.
 
 ## Du serveur aux écouteurs
 

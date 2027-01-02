@@ -278,6 +278,28 @@ Song readItem(const Json::Value &s, bool native, bool playable) {
     return item;
 }
 
+Song listItem(const Json::Value &s, bool playable, bool artist) {
+    auto item=readItem(s,false,playable);
+    if (!playable && !item.id.empty()) {
+        const auto &count=s[artist ? "albumCount" : "songCount"];
+        if (count.isUInt()) item.itemCount=count.asUInt();
+    }
+    return item;
+}
+
+// Un seul appel pour l'aperçu. Ensuite, demander uniquement la rubrique
+// ouverte, avec son propre décalage. La 51e ligne indique la page suivante.
+std::string searchArgs(const std::string &encoded,int group,int offset) {
+    std::string args="&query="+encoded;
+    for (int i=0;i<int(searchGroups.size());++i) {
+        const std::string key=searchGroups[i].key;
+        bool requested=group<0 || group==i;
+        args+="&"+key+"Count="+std::to_string(requested ? pageSize+1 : 0);
+        if (requested) args+="&"+key+"Offset="+std::to_string(offset);
+    }
+    return args;
+}
+
 const Json::Value &payload(const Json::Value &root) {
     return root["data"].isObject() ? root["data"] : root;
 }
@@ -428,8 +450,39 @@ bool loadCover(const Config &config, const std::string &id, std::vector<unsigned
     return !stop && err.empty() && !data.empty();
 }
 
+std::string loadSearch(const Config &config,const std::string &term,SearchResults &out,
+                       const std::atomic<bool> &stop) {
+    auto encoded=encode(term);
+    if (encoded.empty()) return tr("Saisis un terme à rechercher.","Enter a search term.");
+    Json::Value response;
+    auto error=query(config,"search3",searchArgs(encoded,-1,0),stop,response);
+    if (!error.empty() || stop) return error;
+    const auto &result=response["searchResult3"];
+    if (!result.isObject() && !(result.isArray() && result.empty()))
+        return tr("Résultats de recherche illisibles.","Could not read the search results.");
+    SearchResults groups;
+    if (result.isObject()) {
+        for (size_t i=0;i<groups.size();++i) {
+            const auto &type=searchGroups[i];
+            const auto &list=result[type.key];
+            if (list.isNull()) continue;
+            if (!list.isArray()) return tr("Liste Koel illisible.","Could not read the Koel list.");
+            auto &group=groups[i];
+            for (const auto &row:list) {
+                if (stop) return {};
+                auto item=listItem(row,type.content==Content::Songs,type.content==Content::Artists);
+                if (item.id.empty()) continue;
+                if (group.items.size()==pageSize) { group.more=true; break; }
+                group.items.push_back(std::move(item));
+            }
+        }
+    }
+    if (!stop) out=std::move(groups);
+    return {};
+}
+
 std::string loadPage(const Config &config, const Page &page, std::vector<Song> &rows,
-                     const std::atomic<bool> &stop, std::string *albumCover) {
+                     const std::atomic<bool> &stop, std::string *bannerCover) {
     std::string method, args, group, list;
     switch (page.view) {
         case View::Random:
@@ -437,12 +490,12 @@ std::string loadPage(const Config &config, const Page &page, std::vector<Song> &
         case View::Library:
         case View::Search: {
             // Koel énumère la collection visible par cet utilisateur avec une requête vide.
-            // Le 51e morceau sert uniquement à savoir si une page suivante existe.
+            const int type=page.view==View::Search ? page.category : 0;
+            if (type<0 || type>=int(searchGroups.size())) return tr("Rubrique inconnue.","Unknown section.");
             auto term = page.view == View::Search ? encode(page.title) : "%22%22";
             if (term.empty()) return tr("Saisis un terme à rechercher.","Enter a search term.");
-            method = "search3"; group = "searchResult3"; list = "song";
-            args = "&artistCount=0&albumCount=0&songCount=" + std::to_string(pageSize + 1)
-                 + "&songOffset=" + std::to_string(page.offset) + "&query=" + term;
+            method="search3"; group="searchResult3"; list=searchGroups[type].key;
+            args=searchArgs(term,type,page.offset);
             break;
         }
         case View::Albums:
@@ -473,14 +526,8 @@ std::string loadPage(const Config &config, const Page &page, std::vector<Song> &
     std::vector<Song> items;
     if (page.paginated()) items.reserve(pageSize+1);
     auto append = [&](const Json::Value &s) {
-        auto item=readItem(s,false,page.playable());
-        if (item.id.empty()) return;
-        if (!page.playable()) {
-            const bool artist = page.view == View::Artists;
-            const auto &n = s[artist ? "albumCount" : "songCount"];
-            if (n.isUInt()) item.itemCount=n.asUInt();
-        }
-        items.push_back(std::move(item));
+        auto item=listItem(s,page.playable(),page.artists());
+        if (!item.id.empty()) items.push_back(std::move(item));
     };
     if (response[group].isObject()) {
         const auto &array = response[group][list];
@@ -495,7 +542,12 @@ std::string loadPage(const Config &config, const Page &page, std::vector<Song> &
             if (page.view == View::Random && items.size() == 20) break;
         }
     }
-    if (page.view==View::Album && albumCover) {
+    if (page.view==View::Artist && bannerCover) {
+        const auto &artist=response[group];
+        // Un portrait absent ne doit pas être remplacé par le premier album.
+        if (artist.isObject() && artist.isMember("coverArt")) *bannerCover=coverId(artist);
+        else *bannerCover=page.cover.empty() ? page.id : page.cover;
+    } else if (page.view==View::Album && bannerCover) {
         const auto &album=response[group];
         // Koel peut donner la pochette sur la fiche, dans la liste des
         // albums ou sur les pistes. Un champ explicitement vide fait foi.
@@ -511,7 +563,7 @@ std::string loadPage(const Config &config, const Page &page, std::vector<Song> &
             }
             if (key.empty()) key=page.id;
         }
-        *albumCover=std::move(key);
+        *bannerCover=std::move(key);
     }
     rows = std::move(items);
     return {};

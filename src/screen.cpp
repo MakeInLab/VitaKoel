@@ -161,7 +161,13 @@ void header(const Screen &s) {
     if (s.mode == Mode::Test) info = tr("Test sonore en cours…","Playing test tones…");
     if (s.stopping) info = tr("Changement de lecture…","Switching playback…");
     bool canSearch=!s.settings && !s.busy && !s.stopping && s.mode!=Mode::Test;
-    if (canSearch) {
+    bool results=s.page.view==View::Results && canSearch && info.empty();
+    if (results) {
+        if (s.searchFocus) box(468,6,468,40,18,pink);
+        box(470,8,464,36,16,active);
+        icon(2,491,26,lilac,active);
+        text(513,32,s.page.title,17,paper,397,true);
+    } else if (canSearch) {
         if (s.searchFocus) box(468,8,144,36,16,pink);
         box(470,10,140,32,14,active);
         icon(2,489,26,lilac,active);
@@ -172,6 +178,7 @@ void header(const Screen &s) {
         text(300,32,"/",16,quiet,10);
         text(321,32,section(s.settings ? menuCount-1 : s.section),17,paper,220,true);
 
+        if (results) return;
         if (s.connected) {
             box(627,11,307,30,15,shade);
             dot(645,26,4,green);
@@ -212,7 +219,7 @@ void hero(const Screen &s) {
               tr("Saisis l’adresse de Koel sans ajouter /rest ni /api.","Enter the Koel URL without /rest or /api."),16,paper,473);
         return;
     }
-    if (s.page.view==View::Album && albumBackground && albumArt &&
+    if (s.page.hasBannerArt() && albumBackground && albumArt &&
         !albumKey.empty() && albumKey==s.page.cover) {
         vita2d_draw_texture(albumBackground,218,65);
         vita2d_draw_texture(albumArt,934-cover::bannerWidth,65);
@@ -235,7 +242,7 @@ void hero(const Screen &s) {
         } else if (q.source.view==View::Home || q.source.highlights()) sub=categories[q.source.category].label();
         else if (!q.source.title.empty()) sub=q.source.title;
         else sub=q.source.view==View::Favorites ? section(int(View::Favorites)) : tr("Sélection","Selection");
-    } else if (s.page.catalog()) {
+    } else if (s.page.catalog() || s.page.view==View::Search) {
         bool search = s.page.view == View::Search;
         eyebrow = search ? tr("R E C H E R C H E","S E A R C H") : tr("B I B L I O T H È Q U E","L I B R A R Y");
         first = search ? s.page.title : tr("Tous les ","All ");
@@ -244,6 +251,7 @@ void hero(const Screen &s) {
                        tr("Balaye la liste de droite à gauche pour changer de page.","Swipe left on the list to turn the page.");
     } else {
         if (s.page.highlights()) eyebrow=tr("A C C U E I L","H O M E");
+        else if (s.page.view==View::Artist) eyebrow=tr("A R T I S T E","A R T I S T");
         else eyebrow = tr("B I B L I O T H È Q U E","L I B R A R Y");
         first = s.page.highlights() ? categories[s.page.category].label() :
                 detail ? s.page.title : section(s.section);
@@ -288,9 +296,9 @@ vita2d_texture *lookup(const std::string &key) {
 }
 
 // Préparer une seule texture de fondu entre deux images. La miniature
-// reste intacte pour l'accueil et le lecteur, même si on change d'album.
-void prepareAlbum(const Screen &s) {
-    if (s.settings || s.page.view!=View::Album || !albumBackground ||
+// reste intacte pour l'accueil et le lecteur, même si on change de fiche.
+void prepareBanner(const Screen &s) {
+    if (s.settings || !s.page.hasBannerArt() || !albumBackground ||
         s.page.cover.empty() || albumKey==s.page.cover) return;
     auto source=lookup(s.page.cover);
     if (!source) return;
@@ -377,6 +385,58 @@ void home(const Screen &s) {
     int top=sliderTop(s.homeScroll);
     box(scrollX-3,scrollTop,6,scrollBottom-scrollTop,3,rule);
     box(scrollX-4,top,8,thumb,4,lilac);
+}
+
+void searchResults(const Screen &s) {
+    using namespace input;
+    for (int r=0;r<int(searchGroups.size());++r) {
+        const auto &group=s.results[r];
+        int n=group.items.size();
+        bool focused=!s.sidebar && !s.searchFocus && s.cursor==r;
+        int y=resultY+r*resultStep;
+        const auto &type=searchGroups[r];
+        const char *label=type.label();
+        text(resultLeft,y+25,label,21,paper,250,true);
+        int badge=resultLeft+measure(label,21,true)+11;
+        int w=group.more ? 44 : n>9 ? 34 : 26;
+        box(badge,y+7,w,22,10,active);
+        center(badge+w/2,y+23,std::to_string(n)+(group.more ? "+" : ""),14,lilac,w-2,true);
+        if (!n) {
+            box(resultLeft,y+resultTop,716,resultHeight,12,shade);
+            const char *empty=type.content==Content::Songs ? tr("Aucun morceau","No songs") :
+                type.content==Content::Artists ? tr("Aucun artiste","No artists") : tr("Aucun album","No albums");
+            center(576,y+86,empty,17,grey,600);
+            continue;
+        }
+        if (n>resultCards) {
+            bool chosen=focused && s.resultColumn==resultCards;
+            Color fg=chosen ? ink : lilac;
+            box(resultMoreX,y+2,114,31,14,chosen ? pink : active);
+            center(resultMoreX+49,y+23,tr("Tout voir","See all"),15,fg,85,true);
+            line(911,y+13,916,y+18,fg);
+            line(916,y+18,911,y+23,fg);
+        }
+        for (int c=0;c<std::min(n,resultCards);++c) {
+            const auto &item=group.items[c];
+            int x=resultLeft+c*resultStride,top=y+resultTop;
+            bool chosen=focused && s.resultColumn==c;
+            bool playing=type.content==Content::Songs && s.hasTrack() && item.id==s.playing.id;
+            if (chosen) box(x-2,top-2,resultWidth+4,resultHeight+4,14,pink);
+            box(x,top,resultWidth,resultHeight,12,chosen ? active : shade);
+            if (auto t=lookup(item.cover))
+                vita2d_draw_texture_scale(t,x+10,top+10,64.f/cover::size,64.f/cover::size);
+            else {
+                box(x+10,top+10,64,64,9,rule);
+                if (type.content==Content::Songs) note(x+42,top+42,lilac);
+                else icon(type.content==Content::Artists ? 4 : 3,x+42,top+42,lilac,rule);
+            }
+            auto sub=type.content==Content::Artists ? item.details(true) : item.artist;
+            if (sub.empty() && type.content==Content::Albums) sub=item.details(false);
+            if (sub.empty() && type.content==Content::Songs) sub=item.album;
+            text(x+85,top+(sub.empty()?48:37),item.displayTitle(),16,playing || chosen ? pink : paper,138,true);
+            if (!sub.empty()) text(x+85,top+58,sub,14,grey,138);
+        }
+    }
 }
 
 void libraryRows(const Screen &s) {
@@ -558,6 +618,7 @@ void bottom(const Screen &s) {
     const Song *song = playing ? &s.playing :
                        s.page.playable() && s.cursor>=0 && s.cursor<int(s.rows().size()) ?
                        &s.rows()[s.cursor] : nullptr;
+    if (!playing && s.resultSong()) song=s.resultSong();
     if (!playing && s.page.view==View::Home && categories[s.cursor].content==Content::Songs &&
         s.columns[s.cursor]<int(s.overview[s.cursor].size())) song=&s.overview[s.cursor][s.columns[s.cursor]];
     if (song) {
@@ -652,11 +713,12 @@ bool initScreen() {
 }
 
 void drawScreen(const Screen &s) {
-    prepareAlbum(s);
+    prepareBanner(s);
     vita2d_start_drawing();
     vita2d_clear_screen();
     navigation(s);
     if (!s.settings && s.page.view==View::Home) home(s);
+    else if (!s.settings && s.page.view==View::Results) searchResults(s);
     else if (s.settings) {
         hero(s);
         form(s);

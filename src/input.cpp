@@ -56,6 +56,37 @@ Move seekStick(int x,int y) {
     return x<0 ? Move::Left : Move::Right;
 }
 
+int resultRow(int y) {
+    return y<resultY || y>=resultY+int(searchGroups.size())*resultStep ? -1 : (y-resultY)/resultStep;
+}
+
+int resultHit(const Screen &s,int x,int y) {
+    int row=resultRow(y);
+    if (row<0 || x<resultLeft || x>=resultLeft+resultStride*(resultCards-1)+resultWidth) return -1;
+    int dy=(y-resultY)%resultStep;
+    int count=s.results[row].items.size();
+    if (dy<resultTop) return count>resultCards && x>=resultMoreX ? resultCards : -1;
+    int col=(x-resultLeft)/resultStride;
+    if (dy>=resultTop+resultHeight || (x-resultLeft)%resultStride>=resultWidth || col>=count) return -1;
+    return col;
+}
+
+void selectResult(Screen &s,int row,int column) {
+    s.cursor=std::clamp(row,0,int(s.results.size())-1);
+    int count=s.results[s.cursor].items.size();
+    s.resultColumn=std::clamp(column,0,std::clamp(count-1,0,resultCards));
+}
+
+void moveResultRow(Screen &s,int step) {
+    if (!step) return;
+    for (int i=s.cursor+step;i>=0 && i<int(s.results.size());i+=step) {
+        if (s.results[i].items.empty()) continue;
+        selectResult(s,i,s.resultColumn);
+        return;
+    }
+    if (step<0) s.searchFocus=true;
+}
+
 int homeRow(int y,int scroll) {
     return y<homeY || y>=455 ? -1 : (scroll+y-homeY)/rowStep;
 }
@@ -85,7 +116,7 @@ void selectHome(Screen &s,int row,int column) {
                             std::min(maxScroll,s.cursor*rowStep));
 }
 
-Event Finger::update(int count,int px,int py,bool home,bool player,int scroll,int rows,bool paginated) {
+Event Finger::update(int count,int px,int py,bool home,bool player,int scroll,int rows,bool paginated,bool results) {
     if (count>1) {
         bool seeking=drag==Kind::Seek;
         reset();
@@ -118,7 +149,7 @@ Event Finger::update(int count,int px,int py,bool home,bool player,int scroll,in
             consumed=true;
             return {drag,x,y+anchor,0};
         }
-        else if (!home && rows>visible && x>=scrollX-18 && y>=firstRow && y<458) {
+        else if (!home && !results && rows>visible && x>=scrollX-18 && y>=firstRow && y<458) {
             drag=Kind::ListSlider;
             consumed=true;
             int top=listSliderTop(rows,scroll),h=listThumb(rows);
@@ -141,6 +172,13 @@ Event Finger::update(int count,int px,int py,bool home,bool player,int scroll,in
         return {drag,px,py,offset};
     }
     if (std::max(std::abs(dx),std::abs(dy))>12) consumed=true;
+    if (results) {
+        if (x>=resultLeft && resultRow(y)>=0 && dx< -68 && std::abs(dy)<36) {
+            reset();
+            return {Kind::Page,x,y,1};
+        }
+        return {};
+    }
     if (x<200 || y<(home?homeY:firstRow) || y>=458) return {};
     if (!home && (drag==Kind::DragList || (consumed && std::abs(dy)>std::abs(dx)))) {
         if (paginated && ((startScroll==0 && dy>58) || (startScroll==listMax(rows) && dy< -58))) {

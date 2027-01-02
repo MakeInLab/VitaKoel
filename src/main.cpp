@@ -115,7 +115,13 @@ void artwork() {
     }
     if (ui.settings || ui.busy) return;
     if (ui.hasTrack() && requestArt(ui.playing.cover)) return;
-    if (ui.page.view==View::Album && requestArt(ui.page.cover)) return;
+    if (ui.page.hasBannerArt() && requestArt(ui.page.cover)) return;
+    if (ui.page.view==View::Results) {
+        for (const auto &group:ui.results)
+            for (int i=0;i<std::min(resultCards,int(group.items.size()));++i)
+                if (requestArt(group.items[i].cover)) return;
+        return;
+    }
     if (ui.page.view!=View::Home) {
         // Les listes défilent parfois plus vite que le réseau. Ne charger
         // que les lignes actuellement visibles, une requête à la fois.
@@ -147,6 +153,7 @@ struct Destination {
 Destination pending, current;
 std::vector<Destination> history;
 std::vector<Song> incoming;
+SearchResults incomingResults;
 Config candidate;
 Login login;
 Input field = Input::Server;
@@ -187,6 +194,8 @@ void requestPage() {
     } else if (current.action == Action::Shuffle) {
         // Les lignes restent en lecture seule tant que la tâche de page tourne.
         http.error = loadArtistTracks(config, ui.songs, incoming, pageStop, albumsDone);
+    } else if (current.page.view==View::Results) {
+        http.error=loadSearch(config,current.page.title,incomingResults,pageStop);
     } else if (current.page.view == View::Home || current.page.highlights()) {
         http.error = loadOverview(config, incomingHome, pageStop);
     } else {
@@ -421,12 +430,18 @@ void begin(Action action, Page page = {}, int index = 0) {
         incoming.clear();
         if (page.view!=View::Home || signingIn(action)) artStop=true;
         incomingHome = {};
+        incomingResults = {};
         if (action==Action::Shuffle && page.view!=View::Artist) {
             incoming=std::move(ui.songs);
             finishPage();
             return;
         }
-        if (page.view==View::Queue || (action==Action::Back && page.view==View::Home) ||
+        if (action==Action::Child && page.view==View::Search && ui.page.view==View::Results) {
+            incoming=ui.results[page.category].items;
+            finishPage();
+            return;
+        }
+        if (page.view==View::Queue || (action==Action::Back && (page.view==View::Home || page.view==View::Results)) ||
             (page.highlights() && action!=Action::Refresh)) {
             // Le retour depuis un album ou un artiste conserve l’ordre et la sélection.
             finishPage();
@@ -455,12 +470,14 @@ void begin(Action action, Page page = {}, int index = 0) {
     music.error.clear();
     if (action==Action::Play) {
         const bool home=ui.page.view==View::Home;
-        const auto &list=home ? ui.overview[ui.cursor] : ui.songs;
+        const bool results=ui.page.view==View::Results;
+        const auto &list=home ? ui.overview[ui.cursor] : results ? ui.results[0].items : ui.songs;
         if (index<0 || index>=int(list.size())) return;
         if (!ui.queue.sameOrder(list)) tracker.changeOrder();
-        ui.queue.assign(ui.page,list,ui.more);
+        // La file ne contient que les morceaux, même depuis l'aperçu mixte.
+        ui.queue.assign(results ? ui.page.searchList(0) : ui.page,list,results ? ui.results[0].more : ui.more);
         if (home) ui.queue.source.category=ui.cursor;
-        else input::selectList(ui,index);
+        else if (!results) input::selectList(ui,index);
     }
     int start=0;
     if (action==Action::Queued && index<0 && ui.resumeAt>=0) {
@@ -521,6 +538,8 @@ void enterAccount() {
     ui.first={};
     ui.homeScroll=0;
     ui.overview = {};
+    ui.results = {};
+    ui.resultColumn=0;
     ui.homeReady = false;
     config = std::move(candidate);
     ui.server = config.server.substr(8);
@@ -607,10 +626,15 @@ void finishPage() {
     }
     ui.more = current.page.paginated() && incoming.size() > pageSize;
     if (ui.more) incoming.resize(pageSize);
+    if (action==Action::Child && current.page.view==View::Search && ui.page.view==View::Results)
+        ui.more=ui.results[current.page.category].more;
     int restore=action==Action::Refresh ? ui.listScroll : 0;
     if (action == Action::Root) {
         history.clear();
-        ui.section = static_cast<int>(current.page.view);
+        bool results=current.page.view==View::Results;
+        ui.section=static_cast<int>(results ? View::Search : current.page.view);
+        ui.results=std::move(incomingResults);
+        ui.resultColumn=0;
     } else if (action == Action::Child) {
         history.push_back({Action::Back, ui.page, ui.cursor,ui.listScroll});
     } else if (action == Action::Back) {
@@ -622,7 +646,13 @@ void finishPage() {
     ui.sidebar = false;
     ui.songs = std::move(incoming);
     ui.listScroll=restore;
-    input::selectList(ui,ui.page.view==View::Queue ? ui.queue.index : current.index);
+    if (ui.page.view==View::Results) {
+        input::selectResult(ui,current.index,ui.resultColumn);
+        if (ui.results[ui.cursor].items.empty()) {
+            input::moveResultRow(ui,1);
+            ui.searchFocus=ui.results[ui.cursor].items.empty();
+        }
+    } else input::selectList(ui,ui.page.view==View::Queue ? ui.queue.index : current.index);
     if (ui.page.view==View::Home) {
         int row=std::clamp(current.index,0,int(categories.size())-1);
         input::selectHome(ui,row,ui.columns[row]);
@@ -704,7 +734,7 @@ void readKeyboard() {
     if (field == Input::Search) {
         value.erase(0, value.find_first_not_of(" \t\r\n"));
         value.erase(value.find_last_not_of(" \t\r\n")+1);
-        if (!value.empty()) begin(Action::Root, {View::Search, {}, value});
+        if (!value.empty()) begin(Action::Root, {View::Results, {}, value});
         else ui.message = tr("Saisis un mot à rechercher.","Enter a search term.");
     } else if (field == Input::Server) {
         if (value != ui.form.server) vault::wipe(ui.form.secret);
@@ -795,7 +825,7 @@ void scrollList(int delta) {
 }
 
 void search() {
-    edit(Input::Search,ui.page.view == View::Search ? ui.page.title : "");
+    edit(Input::Search,ui.page.searching() ? ui.page.title : "");
 }
 
 void focusMenu(bool active) {
@@ -811,12 +841,26 @@ void togglePause() {
 
 void chooseSong(const Song &item,int index) {
     const bool queued=ui.page.view==View::Queue;
-    Page source=ui.page;
+    Page source=ui.page.view==View::Results ? ui.page.searchList(0) : ui.page;
     if (source.view==View::Home) source.category=ui.cursor;
     bool same=queued || (!ui.queue.shuffled && ui.queue.matches(source));
     if (ui.mode==Mode::Music && same && index==ui.queue.index && item.id==ui.playing.id)
         togglePause();
     else begin(queued ? Action::Queued : Action::Play,{},index);
+}
+
+void chooseResult() {
+    const auto &items=ui.results[ui.cursor].items;
+    int index=ui.resultColumn;
+    if (index<0 || index>=int(items.size())) return;
+    if (index==resultCards) {
+        begin(Action::Child,ui.page.searchList(ui.cursor));
+        return;
+    }
+    const auto &item=items[index];
+    auto kind=searchGroups[ui.cursor].content;
+    if (kind==Content::Songs) chooseSong(item,index);
+    else begin(Action::Child,{kind==Content::Artists ? View::Artist : View::Album,item.id,item.title,0,0,item.cover});
 }
 
 void chooseHome() {
@@ -907,9 +951,10 @@ void controls(unsigned keys) {
     if (ui.searchFocus) {
         if (keys & SCE_CTRL_LEFT) focusMenu(true);
         else if (keys & SCE_CTRL_DOWN) {
+            if (ui.page.view==View::Results && ui.results[ui.cursor].items.empty()) return;
             ui.searchFocus=false;
             ui.shuffleFocus=ui.canShuffle();
-        } else if (keys & SCE_CTRL_CROSS) search();
+        } else if ((keys & SCE_CTRL_CROSS) || ((keys & SCE_CTRL_TRIANGLE) && ui.page.searching())) search();
         return;
     }
     if (ui.shuffleFocus) {
@@ -922,8 +967,16 @@ void controls(unsigned keys) {
         return;
     }
     if (keys & SCE_CTRL_TRIANGLE) {
-        if (ui.page.view==View::Search) search();
+        if (ui.page.searching()) search();
         else begin(Action::Refresh,ui.page,ui.cursor);
+        return;
+    }
+    if (ui.page.view==View::Results) {
+        if ((keys & SCE_CTRL_LEFT) && !ui.resultColumn) focusMenu(true);
+        else if (keys & (SCE_CTRL_UP|SCE_CTRL_DOWN)) input::moveResultRow(ui,keys&SCE_CTRL_UP ? -1 : 1);
+        else if (keys & (SCE_CTRL_LEFT|SCE_CTRL_RIGHT))
+            input::selectResult(ui,ui.cursor,ui.resultColumn+(keys&SCE_CTRL_LEFT ? -1 : 1));
+        else if (keys & SCE_CTRL_CROSS) chooseResult();
         return;
     }
     if (ui.page.view==View::Home) {
@@ -1030,7 +1083,13 @@ void gesture(input::Event e) {
     }
     if (e.kind==Kind::Page) {
         focusMenu(false);
-        if (home) {
+        if (ui.page.view==View::Results) {
+            int row=input::resultRow(y);
+            if (row>=0 && ui.results[row].items.size()>resultCards) {
+                input::selectResult(ui,row,resultCards);
+                chooseResult();
+            }
+        } else if (home) {
             int row=input::homeRow(y,ui.homeScroll);
             if (row<0) return;
             int first=std::clamp(ui.first[row]+input::columns*e.step,0,
@@ -1042,7 +1101,7 @@ void gesture(input::Event e) {
         return;
     }
     if (y>=458) {
-        if (x>=394 && x<566 && (ui.hasTrack() || ui.page.playable() ||
+        if (x>=394 && x<566 && (ui.hasTrack() || ui.page.playable() || ui.resultSong() ||
             (home && categories[ui.cursor].content==Content::Songs))) {
             focusMenu(false);
             if (x<452) controls(SCE_CTRL_LTRIGGER);
@@ -1065,8 +1124,14 @@ void gesture(input::Event e) {
     }
     focusMenu(false);
     if (y<52) {
-        if (x>=460 && x<620) search();
+        if (x>=460 && x<(ui.page.view==View::Results ? 935 : 620)) search();
         else if (x<455 && !history.empty()) controls(SCE_CTRL_CIRCLE);
+    } else if (ui.page.view==View::Results) {
+        int col=input::resultHit(ui,x,y);
+        if (col>=0) {
+            input::selectResult(ui,input::resultRow(y),col);
+            chooseResult();
+        }
     } else if (home) {
         int r=input::homeRow(y,ui.homeScroll), col=input::homeColumn(x);
         if (r<0 || col<0) return;
@@ -1115,7 +1180,7 @@ struct TouchPanel {
                               !ui.settings && home,
                               !ui.settings && ui.hasTrack() && ui.playing.seconds>0,
                               home ? ui.homeScroll : ui.listScroll,ui.settings ? 0 : int(ui.rows().size()),
-                              !ui.settings && ui.page.paginated()));
+                              !ui.settings && ui.page.paginated(),!ui.settings && ui.page.view==View::Results));
     }
 };
 
@@ -1192,7 +1257,7 @@ int main() {
             held=0;
         } else {
             unsigned direction=last & (SCE_CTRL_UP | SCE_CTRL_DOWN);
-            if (!ui.sidebar && !ui.settings && ui.page.view==View::Home)
+            if (!ui.sidebar && !ui.settings && (ui.page.view==View::Home || ui.page.view==View::Results))
                 direction |= last & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT);
             if (!direction || (pressed & direction)) held=0;
             else if (++held>=22 && held%5==0) pressed |= direction;

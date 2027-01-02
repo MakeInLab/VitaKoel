@@ -34,7 +34,7 @@ struct Song {
     }
 };
 
-enum class View { Home, Library, Albums, Artists, Playlists, Favorites, Queue, Settings, Search, Artist, Album, Playlist, Highlights, Random };
+enum class View { Home, Library, Albums, Artists, Playlists, Favorites, Queue, Settings, Search, Artist, Album, Playlist, Highlights, Random, Results };
 constexpr int menuCount = static_cast<int>(View::Settings) + 1;
 enum class Content { Songs, Albums, Artists };
 struct Category {
@@ -53,6 +53,17 @@ inline constexpr std::array<Category,8> categories{{
     {"Nouveaux artistes", "New artists", "recently_added_artists", Content::Artists}
 }};
 using Overview = std::array<std::vector<Song>, categories.size()>;
+inline constexpr std::array<Category,3> searchGroups{{
+    {"Morceaux","Songs","song",Content::Songs},
+    {"Artistes","Artists","artist",Content::Artists},
+    {"Albums","Albums","album",Content::Albums}
+}};
+struct SearchGroup {
+    std::vector<Song> items;
+    bool more=false;
+};
+using SearchResults=std::array<SearchGroup,searchGroups.size()>;
+
 struct Page {
     View view = View::Home;
     std::string id, title;
@@ -60,11 +71,15 @@ struct Page {
     int category = 0;
     std::string cover{};
     bool highlights() const { return view == View::Highlights; }
+    bool hasBannerArt() const { return view==View::Album || view==View::Artist; }
+    bool searching() const { return view==View::Results || view==View::Search; }
+    Page searchList(int group) const { return {View::Search,{},title,0,group}; }
     bool artists() const {
-        return view == View::Artists || (highlights() && categories[category].content == Content::Artists);
+        return view == View::Artists || (view==View::Search && category==1) ||
+               (highlights() && categories[category].content == Content::Artists);
     }
-    bool catalog() const { return view == View::Library || view == View::Search; }
-    bool paginated() const { return catalog() || view == View::Albums; }
+    bool catalog() const { return view==View::Library || (view==View::Search && category==0); }
+    bool paginated() const { return view==View::Library || view==View::Search || view==View::Albums; }
     bool shuffleable() const {
         return view == View::Playlist || view == View::Album || view == View::Artist;
     }
@@ -83,8 +98,10 @@ std::string authenticate(Login &login, Config &out, const std::atomic<bool> &sto
 std::string loadOverview(const Config &config, Overview &out, const std::atomic<bool> &stop);
 bool loadCover(const Config &config, const std::string &id, std::vector<unsigned char> &data,
                const std::atomic<bool> &stop);
+std::string loadSearch(const Config &config,const std::string &term,SearchResults &out,
+                       const std::atomic<bool> &stop);
 std::string loadPage(const Config &config, const Page &page, std::vector<Song> &rows,
-                     const std::atomic<bool> &stop, std::string *albumCover = nullptr);
+                     const std::atomic<bool> &stop, std::string *bannerCover = nullptr);
 std::string loadArtistTracks(const Config &config, const std::vector<Song> &albums,
                              std::vector<Song> &rows, const std::atomic<bool> &stop,
                              std::atomic<int> &albumsDone);

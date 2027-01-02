@@ -6,6 +6,12 @@ constexpr int rowStep=200, homeY=55, homeX=211, cell=178, columns=4;
 constexpr int maxScroll=(int(categories.size())-2)*rowStep;
 constexpr int scrollTop=68, scrollBottom=442, thumb=92, scrollX=942;
 constexpr int seekLeft=635, seekRight=878;
+constexpr int resultY=54, resultStep=134, resultLeft=218, resultStride=242;
+constexpr int resultWidth=232, resultTop=38, resultHeight=84, resultMoreX=820;
+int resultRow(int y);
+int resultHit(const Screen &s,int x,int y);
+void selectResult(Screen &s,int row,int column);
+void moveResultRow(Screen &s,int step);
 int homeRow(int y,int scroll);
 int homeColumn(int x);
 int sliderTop(int scroll);
@@ -43,6 +49,6 @@ public:
     // Ignorer un doigt resté sur l’écran à la fermeture du clavier.
     void reset() { down = false; blocked = true; drag=Kind::None; }
     Event update(int count, int px, int py, bool home=false, bool player=false, int scroll=0,
-                 int rows=0, bool paginated=false);
+                 int rows=0, bool paginated=false, bool results=false);
 };
 } // namespace input

@@ -181,6 +181,24 @@ class Koel(http.server.BaseHTTPRequestHandler):
             assert data["type"] == "alphabeticalByName" and data["size"] == "51" and data["offset"] == "50"
             response["albumList2"] = {"album": [album]}
         elif self.path == "/rest/search3.view":
+            if data["query"] in ("Été mix & +", "solo", "vide", "invalide"):
+                result = {}
+                for key, base, total in (("song", tracks["17"], 52), ("artist", artist, 53), ("album", album, 54)):
+                    count = int(data[key+"Count"])
+                    if not count:
+                        continue
+                    assert count == 51
+                    start = int(data[key+"Offset"])
+                    assert start in (0, 50)
+                    if data["query"] == "Été mix & +":
+                        result[key] = [dict(base, id=f"{key}-{j}") for j in range(start, min(start+count, total))]
+                    elif data["query"] == "solo" and key == "artist":
+                        result[key] = [base]
+                    elif data["query"] == "invalide":
+                        result[key] = "malformed"
+                response["searchResult3"] = result
+                self.respond(json.dumps({"subsonic-response": response}).encode(), "application/json")
+                return
             assert data["artistCount"] == data["albumCount"] == "0" and data["songCount"] == "51"
             start = int(data["songOffset"])
             if data["query"] == '""':
@@ -210,9 +228,15 @@ class Koel(http.server.BaseHTTPRequestHandler):
         elif self.path == "/rest/getArtists.view":
             response["artists"] = {"index": [{"name": "T", "artist": [artist]}]}
         elif self.path == "/rest/getArtist.view":
-            assert data["id"] in (artist["id"], "multi")
+            assert data["id"] in (artist["id"], "multi", "no-art", "hint", "number")
             albums = [album, dict(album, id=12)] if data["id"] == "multi" else [album]
             response["artist"] = dict(artist, album=albums)
+            if data["id"] == "no-art":
+                response["artist"]["coverArt"] = None
+            if data["id"] == "number":
+                response["artist"]["coverArt"] = 42
+            if data["id"] == "hint":
+                response["artist"].pop("coverArt")
         elif self.path == "/rest/getAlbum.view":
             assert data["id"] in (str(album["id"]), "12", "no-art", "song-art", "number", "empty-album")
             songs = list(tracks.values())

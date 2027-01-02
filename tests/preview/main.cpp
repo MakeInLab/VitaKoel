@@ -4,7 +4,7 @@
 #include "cover.hpp"
 
 // Pochette fictive pour tester le fondu sur une image contrastée.
-static cover::Pixels sampleCover() {
+static cover::Pixels sampleCover(int variant=0) {
     constexpr int n=cover::size;
     cover::Pixels image(n*n*4);
     for (int y=0;y<n;++y) for (int x=0;x<n;++x) {
@@ -21,7 +21,31 @@ static cover::Pixels sampleCover() {
         }
         if (y>86+10*std::sin(x*.054-1)+3*std::sin(x*.18)) { r=28; g=22; b=57; }
         auto p=image.data()+4*(y*n+x);
-        p[0]=r; p[1]=g; p[2]=b; p[3]=255;
+        p[0]=variant==1 ? b : variant==2 ? g : r;
+        p[1]=variant==1 ? r : variant==2 ? b : g;
+        p[2]=variant==1 ? g : variant==2 ? r : b;
+        p[3]=255;
+    }
+    return image;
+}
+
+// Silhouette fictive utilisée pour vérifier les fiches artistes.
+static cover::Pixels portrait(int variant) {
+    constexpr int n=cover::size;
+    cover::Pixels image(n*n*4);
+    for (int y=0;y<n;++y) for (int x=0;x<n;++x) {
+        int u=variant==1 ? n-1-x : x;
+        int r=93+y,g=48+y/2,b=145+y/3;
+        if (std::hypot(u-61,y-52)<43) { r=255; g=208-y/2; b=150; }
+        if (std::hypot(u-53,y-46)<23 || std::hypot(u-40,y-52)<21 ||
+            std::hypot(u-54,y-54)<21 || (u>=39 && u<=61 && y>=58) ||
+            (u>68 && u<81-std::abs(y-57) && y<59) ||
+            (y>=86 && std::hypot(u-49,(y-111)*1.5)<40)) {
+            r=29; g=21; b=56;
+        }
+        if (std::abs(std::hypot(u-49,y-62)-6)<1) {r=255; g=216; b=148;}
+        auto p=image.data()+4*(y*n+x);
+        p[0]=variant==1 ? g : r; p[1]=variant==2 ? b : g; p[2]=variant==1 ? r : b; p[3]=255;
     }
     return image;
 }
@@ -116,13 +140,40 @@ int main() {
     s.listScroll=0;
     s.mode=Mode::Idle;
     s.paused=false;
-    s.page.view=View::Search;
-    s.page.title="Orbite";
+    s.page={View::Results,{},"Minuit"};
     s.section=int(View::Search);
     s.more=false;
-    s.songs={s.playing};
+    s.songs.clear();
     s.cursor=0;
+    const char *names[]={"Studio Minuit","Minuit Bleu","Après Minuit"};
+    const char *records[]={"Minuit solaire","Minuit à Tokyo","Après minuit"};
+    const char *songs[]={"Minuit pile","Train de minuit","À minuit"};
+    for (int i=0;i<3;++i) {
+        auto id=std::to_string(i);
+        cover::install("art"+id,portrait(i));
+        cover::install("disc"+id,sampleCover(i));
+        s.results[0].items.push_back({"s"+id,songs[i],names[i],"mp3",224,records[i],"disc"+id});
+        s.results[1].items.push_back({"a"+id,names[i],{},"",0,{},"art"+id,5-i});
+        s.results[2].items.push_back({"d"+id,records[i],names[i],"",0,{},"disc"+id,10+i});
+    }
+    s.results[0].items.resize(12);
+    s.results[1].items.resize(4);
+    s.results[2].items.resize(7);
     save("apercu-recherche.png");
+    language::init("/tmp/preview-language.txt",false);
+    save("apercu-search-en.png");
+    language::init("/tmp/preview-language.txt",true);
+    s.page={View::Artist,"a0","Studio Minuit",0,0,"art0"};
+    s.section=int(View::Artists);
+    s.songs=s.results[2].items;
+    s.songs.resize(3);
+    for (auto &song:s.songs) song.artist=s.page.title;
+    save("apercu-artiste.png");
+    language::init("/tmp/preview-language.txt",false);
+    save("apercu-artist-en.png");
+    language::init("/tmp/preview-language.txt",true);
+    s.page.cover.clear();
+    save("apercu-artiste-vinyle.png");
     s.page={View::Album,"101","Reflets",0,0,"cover-101"};
     s.section=int(View::Albums);
     s.songs=s.overview[0];
